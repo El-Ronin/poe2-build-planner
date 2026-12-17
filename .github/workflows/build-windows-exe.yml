@@ -1,0 +1,65 @@
+name: Build Windows EXE & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Test & Compile Windows EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run automated verification audit
+        run: node scripts/verify_all.js
+
+      - name: Compile Windows Portable & Setup EXE
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npx electron-builder --win portable nsis --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist/*.exe | Select-Object Name, Length
+
+      - name: Upload EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PoE2-Build-Planner-Windows-EXE
+          path: dist/*.exe
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v2.0.${{ github.run_number }}" }
+          $files = Get-ChildItem dist/*.exe | ForEach-Object { $_.FullName }
+          $notes = @(
+            "Compilación automática desde GitHub Actions.",
+            "",
+            "### Descargas para Windows (64-bit)",
+            "- **Portable (.exe)**: Ejecutar directamente sin instalación.",
+            "- **Setup (.exe)**: Instalador de Windows con acceso directo en Escritorio y Menú Inicio.",
+            "",
+            "Tus builds guardadas se conservan en AppData\Roaming entre actualizaciones."
+          ) -join "`n"
+          gh release create $tag $files --title "PoE 2 Build Planner $tag (Windows .exe)" --notes $notes --latest

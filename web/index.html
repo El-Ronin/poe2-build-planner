@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Path of Exile 2 — Full Build Planner</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- FILA 1: BARRA GLOBAL DE APLICACIÓN, BIBLIOTECA RÁPIDA Y PESTAÑAS -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-sigil">◈</span>
+          <div class="brand-text">
+            <span class="brand-title">POE 2 PLANNER</span>
+            <span class="brand-sub" id="saveStatusText">✓ Memoria lista</span>
+          </div>
+        </div>
+
+        <!-- SELECTOR RÁPIDO DE BUILDS -->
+        <div class="build-switcher-wrap">
+          <button id="buildSwitcherBtn" class="build-switcher-btn" title="Cambiar rápidamente entre builds guardadas">
+            <span class="bs-icon">🗂️</span>
+            <span id="activeBuildLabel" class="bs-name">Cargando...</span>
+            <span class="bs-caret">▾</span>
+          </button>
+          <button id="quickNewBuildBtn" class="hud-btn-mini" title="Crear nueva build">+ Nueva</button>
+          <button id="viewEditToggleBtn" class="toggle-chip" title="Alternar entre Modo Edición y Modo Solo Vista">
+            ✏️ Edición
+          </button>
+        </div>
+      </div>
+
+      <nav class="topbar-nav" aria-label="Pantallas">
+        <button class="nav-tab" data-view="builds" id="tabBuilds">🗂️ Mis Builds</button>
+        <button class="nav-tab active" data-view="tree" id="tabTree">🌳 Árbol <span class="tab-dot hidden" id="dotTabTree"></span></button>
+        <button class="nav-tab" data-view="gems" id="tabGems">💎 Gemas &amp; Espíritu <span class="tab-dot hidden" id="dotTabGems"></span></button>
+        <button class="nav-tab" data-view="items" id="tabItems">⚔️ Ítems &amp; Prioridades <span class="tab-dot hidden" id="dotTabItems"></span></button>
+        <button class="nav-tab" data-view="stats" id="tabStats">📈 Cálculos PoB <span class="tab-dot hidden" id="dotTabStats"></span></button>
+        <button class="nav-tab" data-view="overview" id="tabOverview">🛡️ Vista Completa <span class="tab-dot hidden" id="dotTabOverview"></span></button>
+        <button class="nav-tab" data-view="export" id="tabExport">🤖 IA &amp; Código</button>
+      </nav>
+
+      <div class="topbar-right">
+        <select id="langModeSelect" class="ctrl-select-pill" title="Idioma de nombres de gemas, ítems y modificadores">
+          <option value="dual" selected>ES + EN</option>
+          <option value="es">Español</option>
+          <option value="en">English</option>
+        </select>
+        <button id="patchModalBtn" class="patch-btn" title="Actualizar datos oficiales desde GGG y ver notas de parche">
+          🔄 Parche <span id="patchImpactBadge" class="patch-badge hidden">!</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- FILA 2: BARRA DE ETAPAS, PERSONAJE Y HUD DE VALIDACIÓN -->
+    <div class="subbar">
+      <div class="stages-bar" id="stagesBar">
+        <div class="stages-pills" id="stagesPills"></div>
+        <button id="addStageBtn" class="stage-action-btn" title="Añadir etapa nueva">+ Etapa</button>
+        <button id="cloneStageBtn" class="stage-action-btn" title="Clonar etapa actual">📑 Clonar</button>
+        <button id="renameStageBtn" class="stage-action-btn" title="Renombrar etapa">✏️</button>
+        <button id="deleteStageBtn" class="stage-action-btn danger" title="Eliminar etapa actual">✕</button>
+      </div>
+
+      <div class="class-controls">
+        <label class="ctrl-group">
+          <span>Clase</span>
+          <select id="classSelect" title="Clase inicial"></select>
+        </label>
+        <label class="ctrl-group">
+          <span>Ascendencia</span>
+          <select id="ascendancySelect" title="Ascendencia"></select>
+        </label>
+        <label class="ctrl-group ctrl-num">
+          <span>Nvl</span>
+          <input id="levelInput" type="number" min="1" max="100" value="100" title="Nivel del personaje (1-100)" />
+        </label>
+        <label class="ctrl-group ctrl-num">
+          <span>Mis.</span>
+          <input id="questInput" type="number" min="0" max="24" value="24" title="Puntos pasivos de campaña/libros (0-24)" />
+        </label>
+        <label class="ctrl-group ctrl-num">
+          <span>Asc</span>
+          <select id="ascMaxSelect" title="Puntos máximos de Ascendencia">
+            <option value="0">0</option>
+            <option value="2">2</option>
+            <option value="4">4</option>
+            <option value="6">6</option>
+            <option value="8" selected>8</option>
+          </select>
+        </label>
+        <label class="ctrl-group ctrl-num">
+          <span>Esp.Base</span>
+          <select id="spiritBaseSelect" title="Espíritu base obtenido por campaña (0 / 30 / 60 / 100)">
+            <option value="0">0</option>
+            <option value="30">30</option>
+            <option value="60">60</option>
+            <option value="100" selected>100</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="points-hud" id="pointsHud">
+        <div class="point-pill main-pill" id="hudPassivePill">
+          <span class="pill-label">Pasivos</span>
+          <span class="pill-val" id="hudPassiveCount">0 / 123</span>
+        </div>
+        <div class="point-pill set1-pill">
+          <span class="pill-label">S1</span>
+          <span class="pill-val" id="hudSet1Count">0 / 24</span>
+        </div>
+        <div class="point-pill set2-pill">
+          <span class="pill-label">S2</span>
+          <span class="pill-val" id="hudSet2Count">0 / 24</span>
+        </div>
+        <div class="point-pill asc-pill" id="hudAscPill">
+          <span class="pill-label">Asc</span>
+          <span class="pill-val" id="hudAscCount">0 / 8</span>
+        </div>
+        <div class="point-pill attr-pill" id="hudAttrPill" title="Fuerza / Destreza / Inteligencia totales">
+          <span class="pill-val" id="hudAttrSummary">7 / 7 / 7</span>
+        </div>
+        <div class="point-pill spirit-pill" id="hudSpiritPill" title="Espíritu reservado / máximo">
+          <span class="pill-label">Esp</span>
+          <span class="pill-val" id="hudSpiritSummary">0 / 100</span>
+        </div>
+        <div class="point-pill dps-pill" title="DPS combinado de la habilidad principal">
+          <span class="pill-label">DPS</span>
+          <span class="pill-val" id="hudDpsSummary">0</span>
+        </div>
+        <button id="hudWarningsPill" class="warnings-pill ok" title="Avisos de validación de requisitos">
+          ✅ 0 avisos
+        </button>
+      </div>
+    </div>
+
+    <!-- POPOVER DE CAMBIO RÁPIDO DE BUILDS -->
+    <div id="buildSwitcherPopover" class="switcher-popover hidden">
+      <div class="sp-head">
+        <input id="switcherSearchInput" type="text" placeholder="Buscar build guardada..." />
+        <button id="switcherNewBtn" class="btn-primary">+ Nueva</button>
+      </div>
+      <div id="switcherList" class="sp-list"></div>
+      <div class="sp-foot">
+        <button id="switcherDupBtn" class="btn-secondary">📑 Duplicar Actual</button>
+        <button id="switcherManageBtn" class="btn-secondary">🗂️ Abrir Gestor</button>
+      </div>
+    </div>
+
+    <!-- VISTA 0: MIS BUILDS (BIBLIOTECA PERSISTENTE) -->
+    <section id="view-builds" class="view-pane builds-view">
+      <div class="builds-container">
+        <div class="panel-card builds-toolbar-card">
+          <div class="card-head-row">
+            <div>
+              <h2>🗂️ Mis Builds Guardadas (Memoria Persistente)</h2>
+              <p class="muted-desc">Todas tus builds se guardan automáticamente en disco y sobreviven al cerrar y abrir la app. Cambia entre modo Edición o Solo Vista al instante.</p>
+            </div>
+            <div class="btn-row">
+              <button id="libNewBuildBtn" class="btn-primary">+ Nueva Build</button>
+              <button id="libPresetSombraBtn" class="btn-secondary">★ Cargar Preset Sombra</button>
+              <button id="libImportCodeBtn" class="btn-secondary">📥 Importar Código / Archivo</button>
+              <button id="libExportBackupBtn" class="btn-secondary">📦 Backup Biblioteca</button>
+              <button id="libImportBackupBtn" class="btn-secondary">📂 Restaurar Backup</button>
+            </div>
+          </div>
+          <div class="builds-search-row">
+            <input id="libSearchInput" type="text" placeholder="Filtrar builds por nombre, clase, ascendencia o habilidad..." />
+          </div>
+        </div>
+        <div id="buildsLibraryGrid" class="builds-grid"></div>
+      </div>
+    </section>
+
+    <!-- VISTA 1: ÁRBOL INTERACTIVO -->
+    <main id="view-tree" class="view-pane active">
+      <canvas id="treeCanvas"></canvas>
+
+      <div class="canvas-hud-top-left">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input id="searchInput" type="text" placeholder="Buscar nodo, stat o notable (Ctrl+F)..." autocomplete="off" />
+          <span id="searchCount" class="search-count"></span>
+          <button id="searchClearBtn" class="icon-btn hidden" title="Limpiar búsqueda">✕</button>
+        </div>
+
+        <div class="mode-bar" role="group" aria-label="Modo de asignación">
+          <button class="mode-btn active" data-mode="main" title="Asignar puntos pasivos normales (oro)">
+            <span class="dot dot-main"></span> Normal
+          </button>
+          <button class="mode-btn" data-mode="set1" title="Asignar al Set de Armas I (carmesí)">
+            <span class="dot dot-set1"></span> Set I
+          </button>
+          <button class="mode-btn" data-mode="set2" title="Asignar al Set de Armas II (esmeralda)">
+            <span class="dot dot-set2"></span> Set II
+          </button>
+          <button class="mode-btn" data-mode="anoint" title="Instilar un Notable en el Amuleto (sincronizado con Ítems)">
+            <span class="dot dot-anoint"></span> Instilar
+          </button>
+        </div>
+
+        <div class="quick-options">
+          <label class="opt-select">
+            <span>Atributo:</span>
+            <select id="autoAttrSelect">
+              <option value="ask">Preguntar al clic</option>
+              <option value="str" selected>+5 Fuerza (STR)</option>
+              <option value="dex">+5 Destreza (DEX)</option>
+              <option value="int">+5 Inteligencia (INT)</option>
+            </select>
+          </label>
+          <button id="toggleChainRefundBtn" class="toggle-chip">⛓ Reembolso rama: OFF</button>
+          <button id="toggleAscCenterBtn" class="toggle-chip active">✦ Ascendencia en centro</button>
+          <button id="toggleHiddenNodesBtn" class="toggle-chip">👁 Nodos ocultos</button>
+        </div>
+      </div>
+
+      <div class="canvas-hud-bottom-left">
+        <div class="cam-controls">
+          <button id="zoomInBtn" class="hud-btn">+</button>
+          <button id="zoomOutBtn" class="hud-btn">−</button>
+          <button id="centerClassBtn" class="hud-btn">⌖ Inicio</button>
+          <button id="centerAscBtn" class="hud-btn">✦ Centro</button>
+          <button id="fitTreeBtn" class="hud-btn">⛶ Todo</button>
+          <button id="resetTreeBtn" class="hud-btn danger">↺ Reiniciar</button>
+        </div>
+        <div class="controls-hint">
+          Clic: asignar/quitar · Shift+Clic: reembolsar rama · Clic Der.: atributo/variante/instilar · Arrastrar: mover · Rueda: zoom
+        </div>
+      </div>
+
+      <button id="drawerToggleBtn" class="drawer-toggle-btn">📊 Resumen Rápido ◀</button>
+
+      <aside id="quickSummaryDrawer" class="quick-drawer collapsed">
+        <div class="drawer-header">
+          <h3>Resumen Rápido</h3>
+          <button id="drawerCloseBtn" class="icon-btn">✕</button>
+        </div>
+        <div class="drawer-body">
+          <div class="drawer-set-switch">
+            <button class="mini-tab active" data-statset="set1">Con Set I</button>
+            <button class="mini-tab" data-statset="set2">Con Set II</button>
+          </div>
+          <div class="drawer-attrs" id="drawerAttrs"></div>
+          <div class="drawer-highlights" id="drawerHighlights"></div>
+          <div class="drawer-stats-list" id="drawerStatsList"></div>
+        </div>
+        <div class="drawer-footer">
+          <button id="goFullStatsBtn" class="btn-primary full-width">Abrir Cálculos PoB →</button>
+          <button id="goOverviewBtn" class="btn-secondary full-width">🛡️ Vista Completa</button>
+        </div>
+      </aside>
+    </main>
+
+    <!-- VISTA 2: GEMAS DE HABILIDAD, ESPÍRITU Y ASISTENCIA -->
+    <section id="view-gems" class="view-pane gems-view">
+      <div class="gems-container" id="gemsViewRoot"></div>
+    </section>
+
+    <!-- VISTA 3: ÍTEMS, PRIORIDADES DE STATS, RUNAS Y JOYAS -->
+    <section id="view-items" class="view-pane items-view">
+      <div class="items-container" id="itemsViewRoot"></div>
+    </section>
+
+    <!-- VISTA 4: CÁLCULOS POB & ESTADÍSTICAS COMBINADAS -->
+    <section id="view-stats" class="view-pane stats-view">
+      <div class="stats-container">
+        <div class="stats-header-card" id="statsHeaderCard"></div>
+        <div id="pobCalcSection"></div>
+
+        <div class="stats-toolbar">
+          <div class="set-view-tabs">
+            <button class="set-tab active" data-viewset="set1">⚔ Viendo: Set de Armas I</button>
+            <button class="set-tab" data-viewset="set2">🛡 Viendo: Set de Armas II</button>
+            <button class="set-tab" data-viewset="compare">⇄ Comparar Set I vs Set II</button>
+          </div>
+          <div class="stats-filter-row">
+            <input id="statsSearchInput" type="text" placeholder="Filtrar estadísticas sumadas o nodos (ej. Chaos, Life, Poison, Crit)..." />
+            <div class="cat-pills" id="statsCatPills">
+              <button class="cat-pill active" data-cat="all">Todas</button>
+              <button class="cat-pill" data-cat="keystones">Keystones / Habilidades</button>
+              <button class="cat-pill" data-cat="offense">Ofensiva</button>
+              <button class="cat-pill" data-cat="defense">Defensas</button>
+              <button class="cat-pill" data-cat="utility">Espíritu / Esbirros / Utilidad</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="attr-cards-grid" id="statsAttrCards"></div>
+        <div id="statsMainContent" class="stats-main-content"></div>
+        <div class="notables-inventory-grid" id="statsInventoryGrid"></div>
+      </div>
+    </section>
+
+    <!-- VISTA 5: VISTA COMPLETA INTEGRADA DE LA BUILD -->
+    <section id="view-overview" class="view-pane overview-view">
+      <div class="overview-container" id="overviewViewRoot"></div>
+    </section>
+
+    <!-- VISTA 6: COMPARTIR CON IA & CÓDIGO V2 -->
+    <section id="view-export" class="view-pane export-view">
+      <div class="export-container">
+        <div class="export-left-col">
+          <div class="panel-card">
+            <h3>🤖 Metadatos &amp; Contexto para IA</h3>
+            <label class="field-label">
+              <span>Nombre de la Build</span>
+              <input id="buildNameInput" type="text" placeholder="Ej. Sombra Assassin Veneno Necrótico" />
+            </label>
+            <label class="field-label">
+              <span>Habilidad(es) Principal(es) / Arma</span>
+              <input id="buildSkillsInput" type="text" placeholder="Ej. Golpe de Víbora + Salva Pestilente" />
+            </label>
+            <label class="field-label">
+              <span>Objetivo para la IA</span>
+              <select id="aiGoalSelect">
+                <option value="full_build">Optimizar build completa (árbol, gemas, ítems y rotaciones)</option>
+                <option value="optimize_tree">Analizar y optimizar rutas del árbol para ahorrar puntos</option>
+                <option value="defense">Mejorar supervivencia, defensas y resistencias</option>
+                <option value="dps">Maximizar DPS y sinergias ofensivas</option>
+                <option value="leveling">Sugerir orden de progresión por etapas (Actos → Endgame)</option>
+              </select>
+            </label>
+            <label class="field-label">
+              <span>Notas generales de la build</span>
+              <textarea id="aiNotesInput" rows="3" placeholder="Notas, rotaciones o restricciones SSF..."></textarea>
+            </label>
+            <label class="inline-check">
+              <input id="includeV2SpecCheck" type="checkbox" checked />
+              <span>Incluir especificación JSON v:2 para que la IA devuelva código importable</span>
+            </label>
+          </div>
+
+          <div class="panel-card">
+            <h3>🔗 Código de Build Completa (v:2 · Retrocompatible v:1)</h3>
+            <p class="muted-desc">Incluye todas las etapas, árbol pasivo, gemas, soportes, prioridades de ítems, ítems específicos, joyas y frascos.</p>
+            <div class="code-actions-row">
+              <input id="shareCodeInput" type="text" readonly placeholder="Código v:2..." />
+              <button id="copyCodeBtn" class="btn-secondary">Copiar Código</button>
+              <button id="copyUrlBtn" class="btn-secondary">Copiar URL</button>
+            </div>
+            <div class="code-import-row">
+              <input id="importCodeInput" type="text" placeholder="Pega código v:2, v:1, JSON puro o URL (#build=...)..." />
+              <button id="importCodeBtn" class="btn-primary">Importar</button>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-head-row">
+              <h3>💾 Guardar en Biblioteca</h3>
+              <div class="btn-row">
+                <button id="saveBuildBtn" class="btn-primary">Guardar Actual</button>
+                <button id="saveBuildCopyBtn" class="btn-secondary">Guardar como Copia</button>
+              </div>
+            </div>
+            <div id="savedBuildsList" class="saved-builds-list"></div>
+          </div>
+        </div>
+
+        <div class="export-right-col">
+          <div class="panel-card full-height-card">
+            <div class="card-head-row">
+              <div>
+                <h3>📄 Prompt &amp; Resumen Estructurado para IA</h3>
+                <span class="muted-desc">Listo para copiar o descargar en .MD / .JSON.</span>
+              </div>
+              <div class="btn-row">
+                <button id="copyAiPromptBtn" class="btn-primary">📋 Copiar Prompt</button>
+                <button id="copyStatsOnlyBtn" class="btn-secondary">📄 Solo Stats</button>
+                <button id="downloadMdBtn" class="btn-secondary">💾 .MD</button>
+                <button id="downloadJsonBtn" class="btn-secondary">📦 .JSON</button>
+              </div>
+            </div>
+            <textarea id="aiPromptOutput" class="prompt-textarea" readonly></textarea>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOOLTIPS FLOTANTES -->
+    <div id="nodeTooltip" class="node-tooltip hidden"></div>
+    <div id="reqTooltip" class="req-tooltip hidden"></div>
+    <div id="attrPopover" class="attr-popover hidden"></div>
+
+    <!-- MODAL VARIANTE DEL ÁRBOL -->
+    <div id="variantModal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h3 id="variantModalTitle">Seleccionar Opción</h3>
+            <p id="variantModalSub" class="muted-desc"></p>
+          </div>
+          <button id="variantModalClose" class="icon-btn">✕</button>
+        </div>
+        <div id="variantOptionsList" class="variant-options-list"></div>
+      </div>
+    </div>
+
+    <!-- MODAL ACTUALIZADOR DE PARCHES OFICIALES GGG -->
+    <div id="patchModal" class="modal-backdrop hidden">
+      <div class="modal-card modal-wide">
+        <div class="modal-header">
+          <div>
+            <h3>🔄 Actualizador de Parches Oficiales (Solo Dominios GGG)</h3>
+            <p id="patchModalMeta" class="muted-desc"></p>
+          </div>
+          <button id="patchModalClose" class="icon-btn">✕</button>
+        </div>
+        <div id="patchModalBody" class="patch-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <!-- DATA & CORE MODULES -->
+  <script src="poe2-tree-data.js"></script>
+  <script src="data/poe2-seed-catalog.js"></script>
+  <script src="core/i18n.js"></script>
+  <script src="core/catalog-manager.js"></script>
+  <script src="core/codec-v2.js"></script>
+  <script src="core/gem-engine.js"></script>
+  <script src="core/item-engine.js"></script>
+  <script src="core/calc-engine.js"></script>
+  <script src="core/validator-engine.js"></script>
+  <script src="core/build-api.js"></script>
+  <script src="app.js"></script>
+  <script src="desktop-app.js"></script>
+</body>
+</html>

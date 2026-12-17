@@ -1,0 +1,69 @@
+{
+  "name": "poe2-full-build-planner",
+  "version": "2.0.0",
+  "description": "Path of Exile 2 Desktop Build Planner (Passive Tree, Gems & Spirit, Dual-Mode Items, PoB Calc, Official GGG Patch Updater, Persistent Multi-Build Library)",
+  "main": "desktop/main.js",
+  "author": "El-Ronin",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/El-Ronin/poe2-build-planner.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "seed": "python scripts/generate_poe2_seed.py",
+    "bundle-tree": "python web/build_bundle.py",
+    "test": "node scripts/verify_all.js",
+    "smoke": "electron . --smoke-test",
+    "dist:win": "electron-builder --win portable nsis --x64 --publish never"
+  },
+  "keywords": [
+    "path-of-exile-2",
+    "poe2",
+    "build-planner",
+    "electron"
+  ],
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.elronin.poe2buildplanner",
+    "productName": "PoE2 Build Planner",
+    "icon": "desktop/icon.ico",
+    "files": [
+      "desktop/**/*",
+      "web/**/*",
+      "poe2-skilltree-export-main/assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "desktop/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "PoE2-Build-Planner-Portable-${version}.${ext}"
+    },
+    "nsis": {
+      "artifactName": "PoE2-Build-Planner-Setup-${version}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}
