@@ -98,8 +98,8 @@ const GGG_ENDPOINTS = {
   tradeItemsEs: "https://es.pathofexile.com/api/trade2/data/items",
   tradeStatsEn: "https://www.pathofexile.com/api/trade2/data/stats",
   tradeStatsEs: "https://es.pathofexile.com/api/trade2/data/stats",
-  forumPatchNotesEn: "https://www.pathofexile.com/forum/view-forum/patch-notes",
-  forumPatchNotesEs: "https://es.pathofexile.com/forum/view-forum/patch-notes",
+  forumPatchNotesEn: "https://www.pathofexile.com/forum/view-forum/2212",
+  forumPatchNotesEs: "https://es.pathofexile.com/forum/view-forum/2212",
   forumEarlyAccessEn: "https://www.pathofexile.com/forum/view-forum/path-of-exile-2-early-access",
 };
 

@@ -144,7 +144,10 @@ function createWindow() {
       : "Path of Exile 2 — Full Build Planner",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
-      additionalArguments: isDevMode ? ["--dev"] : [],
+      additionalArguments: [
+        ...(isDevMode ? ["--dev"] : []),
+        ...(isSmokeTest ? ["--smoke-test"] : []),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -180,8 +183,28 @@ function createWindow() {
   if (isSmokeTest) {
     ipcMain.once("poe2:smokeReady", (_ev, info) => {
       console.log("[SMOKE TEST] Renderer ready:", JSON.stringify(info));
-      if (webErrors.length > 0) {
-        console.error("[SMOKE TEST] Console errors:", webErrors);
+      const failures = [];
+      if (webErrors.length > 0) failures.push(`Console errors: ${webErrors.join(" | ")}`);
+      if (info && Array.isArray(info.errors) && info.errors.length > 0) {
+        failures.push(`Page errors: ${info.errors.join(" | ")}`);
+      }
+      if (!info || (info.classOptionsCount || 0) < 6) {
+        failures.push(`classOptionsCount too low: ${info && info.classOptionsCount}`);
+      }
+      if (!info || (info.canvasWidth || 0) < 300 || (info.canvasHeight || 0) < 200) {
+        failures.push(`Invalid canvas size: ${info && info.canvasWidth}x${info && info.canvasHeight}`);
+      }
+      if (!info || (info.gemCardsCount || 0) < 1) {
+        failures.push(`gemCardsCount too low: ${info && info.gemCardsCount}`);
+      }
+      if (!info || (info.itemSlotsCount || 0) < 10) {
+        failures.push(`itemSlotsCount too low: ${info && info.itemSlotsCount}`);
+      }
+      if (!info || (info.overviewTablesCount || 0) < 1) {
+        failures.push(`overviewTablesCount too low: ${info && info.overviewTablesCount}`);
+      }
+      if (failures.length > 0) {
+        console.error("[SMOKE TEST] FAILED:", failures.join("; "));
         app.exit(1);
         return;
       }
@@ -190,7 +213,7 @@ function createWindow() {
     setTimeout(() => {
       console.error("[SMOKE TEST] Timeout waiting for renderer readiness. Errors:", webErrors);
       app.exit(1);
-    }, 15000);
+    }, 20000);
   }
 
   mainWindow.loadFile(path.join(__dirname, "..", "web", "index.html"));

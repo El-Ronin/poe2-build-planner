@@ -2246,8 +2246,10 @@
     document.querySelectorAll(".nav-tab").forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
-    document.getElementById("goFullStatsBtn").addEventListener("click", () => switchView("stats"));
-    document.getElementById("goExportBtn").addEventListener("click", () => switchView("export"));
+    const goFullStatsBtn = document.getElementById("goFullStatsBtn");
+    if (goFullStatsBtn) goFullStatsBtn.addEventListener("click", () => switchView("stats"));
+    const goExportBtn = document.getElementById("goExportBtn");
+    if (goExportBtn) goExportBtn.addEventListener("click", () => switchView("export"));
 
     // ==========================================================================
     // TOPBAR & HUD CONTROLS
@@ -2951,9 +2953,11 @@
       buildSkillsInput.value = engine.state.buildSkills;
       aiGoalSelect.value = engine.state.aiGoal;
       aiNotesInput.value = engine.state.aiNotes;
-      shareCodeInput.value = engine.encodeBuild();
-      aiPromptOutput.value = engine.generateAiPrompt();
-      renderSavedBuilds();
+      if (!global.__poe2V2Managed) {
+        shareCodeInput.value = engine.encodeBuild();
+        aiPromptOutput.value = engine.generateAiPrompt();
+        renderSavedBuilds();
+      }
     }
 
     const syncExportMeta = () => {
@@ -2961,9 +2965,11 @@
       engine.state.buildSkills = buildSkillsInput.value;
       engine.state.aiGoal = aiGoalSelect.value;
       engine.state.aiNotes = aiNotesInput.value;
-      shareCodeInput.value = engine.encodeBuild();
-      aiPromptOutput.value = engine.generateAiPrompt();
-      saveSession();
+      if (!global.__poe2V2Managed) {
+        shareCodeInput.value = engine.encodeBuild();
+        aiPromptOutput.value = engine.generateAiPrompt();
+        saveSession();
+      }
     };
     [buildNameInput, buildSkillsInput, aiGoalSelect, aiNotesInput].forEach((el) =>
       el.addEventListener("input", syncExportMeta)
@@ -3140,14 +3146,32 @@
       }
     } catch (_) {}
 
+    global.Poe2Planner = {
+      engine,
+      renderer,
+      populateClassSelect,
+      populateAscendancySelect,
+      runSearch,
+      renderStatsView,
+      renderQuickDrawer,
+      refreshAll,
+    };
+
     populateClassSelect();
     populateAscendancySelect();
     renderer.centerOnClassStart();
     refreshAll();
 
+    const treePaneEl = document.getElementById("view-tree");
     function tick() {
-      if (renderer.needsRender && currentView === "tree") {
-        renderer.render();
+      const isTreeVisible = treePaneEl ? treePaneEl.classList.contains("active") : currentView === "tree";
+      if (isTreeVisible) {
+        if (renderer.width <= 120 || renderer.height <= 120) {
+          renderer._resize();
+        }
+        if (renderer.needsRender) {
+          renderer.render();
+        }
       }
       requestAnimationFrame(tick);
     }

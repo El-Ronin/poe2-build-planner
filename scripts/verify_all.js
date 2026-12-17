@@ -155,6 +155,30 @@ function run() {
   assert.ok(impacts.some((im) => im.elementName === "Viper Strike"), "Expected Viper Strike build impact detected");
   assert.ok(impacts.some((im) => im.elementName === "Lethal Venom"), "Expected Lethal Venom build impact detected");
 
+  // 7. Regression: CatalogManager handles partial GGG trade2 overlay entries (missing color/slotGroup + Uncut placeholders)
+  console.log("7. Testing CatalogManager resilience with partial GGG trade2 overlays...");
+  const dirtyCatalog = new CatalogManager(seedCatalog, {
+    catalogOverlay: {
+      extraSkills: [
+        { id: "ggg_gem_uncut_skill_gem", nameEn: "Uncut Skill Gem", nameEs: "Gema de habilidad sin tallar", source: "ggg-trade2" },
+        { id: "ggg_gem_viper_strike", nameEn: "Viper Strike", nameEs: "Golpe de Víbora", source: "ggg-trade2" },
+        { id: "ggg_gem_new_skill", nameEn: "Tempest Bell", nameEs: "Campana de la Tempestad", source: "ggg-trade2" },
+      ],
+      extraSupports: [
+        { id: "ggg_gem_uncut_support_gem", nameEn: "Uncut Support Gem", nameEs: "Gema de asistencia sin tallar", source: "ggg-trade2" },
+        { id: "ggg_gem_new_sup", nameEn: "Shock Conduction II", nameEs: "Conducción de choque II", source: "ggg-trade2" },
+      ],
+      extraBases: [
+        { id: "ggg_weapon_test_dagger", nameEn: "Phantom Kris", nameEs: "Kris fantasmal", category: "weapon", source: "ggg-trade2" },
+      ],
+    },
+  });
+  assert.ok(!dirtyCatalog.supportGems.some((s) => /uncut/i.test(s.nameEn)), "Uncut support placeholder must be filtered out");
+  assert.ok(!dirtyCatalog.skillGems.some((s) => /uncut/i.test(s.nameEn)), "Uncut skill placeholder must be filtered out");
+  assert.ok(dirtyCatalog.supportGems.every((s) => typeof s.color === "string" && s.color.length > 0), "Every support gem must have color");
+  const newBase = dirtyCatalog.getBaseItem("ggg_weapon_test_dagger");
+  assert.strictEqual(newBase.category, "dagger", "Phantom Kris should infer dagger category");
+
   console.log("ALL TESTS PASSED SUCCESSFULLY!");
 }
 

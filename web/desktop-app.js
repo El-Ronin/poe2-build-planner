@@ -3,6 +3,14 @@
 
   function initDesktopController() {
     if (!global.Poe2Planner || !global.Poe2PlannerCore) return;
+    global.__poe2V2Managed = true;
+    const capturedErrors = [];
+    window.addEventListener("error", (ev) => {
+      capturedErrors.push(ev.message || "Window error");
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      capturedErrors.push(String(ev.reason || "Unhandled rejection"));
+    });
     const { engine, renderer } = global.Poe2Planner;
     const i18n = global.Poe2I18n;
     const codec = global.Poe2CodecV2;
@@ -138,19 +146,15 @@
       const stage = getActiveStage();
       buildApi.applyStageTreeToEngine(stage);
 
+      if (global.Poe2Planner.populateClassSelect) global.Poe2Planner.populateClassSelect();
+      if (global.Poe2Planner.populateAscendancySelect) global.Poe2Planner.populateAscendancySelect();
+
       // Sync existing Poe2Planner topbar selects
       const classSelect = document.getElementById("classSelect");
       const ascSelect = document.getElementById("ascendancySelect");
       if (classSelect) {
         classSelect.value = String(engine.state.classIndex);
         if (ascSelect) {
-          ascSelect.innerHTML = `<option value="">— Sin Ascendencia —</option>`;
-          for (const a of engine.getPlayableAscendancies()) {
-            const opt = document.createElement("option");
-            opt.value = a.id;
-            opt.textContent = a.name;
-            ascSelect.appendChild(opt);
-          }
           ascSelect.value = engine.state.ascendancyId || "";
         }
       }
@@ -160,6 +164,7 @@
       engine.state.aiNotes = activeBuildObj.meta.nt || "";
 
       renderer.centerOnClassStart();
+      renderer.needsRender = true;
       refreshAllViews(true);
     }
 
@@ -423,7 +428,8 @@
           sorted
             .map((sp) => {
               const ok = gemEngine.isSupportCompatible(skillTags, sp).ok;
-              return `<option value="${esc(sp.id)}"${sp.id === selectedId ? " selected" : ""}>${ok ? "✓ " : "⚠ "}${esc(i18n.formatName(sp, lang))} (${sp.color.toUpperCase()})</option>`;
+              const colLabel = String(sp.color || "green").toUpperCase();
+              return `<option value="${esc(sp.id)}"${sp.id === selectedId ? " selected" : ""}>${ok ? "✓ " : "⚠ "}${esc(i18n.formatName(sp, lang))} (${colLabel})</option>`;
             })
             .join("")
         );
@@ -437,6 +443,7 @@
           const grpIssues = val.byGemGroup.get(grp.uid) || [];
           const isMain = (stage.gems.mainSkillIdx || 0) === idx;
           const tags = sk ? sk.tags || [] : [];
+          const baseSupportOpts = supportOptsHtml(tags, "");
 
           const supRows = [];
           const rowCount = Math.max(grp.sockets || 3, (grp.supports || []).length);
@@ -444,13 +451,16 @@
             const supRef = (grp.supports && grp.supports[sIdx]) || { id: "", enabled: true };
             const sEv = gEval.supportsEval[sIdx];
             const supIssues = val.bySupport.get(`${grp.uid}:${sIdx}`) || [];
-            const color = sEv && sEv.supDef ? sEv.supDef.color : "green";
+            const color = (sEv && sEv.supDef && sEv.supDef.color) || "green";
+            const optsHtml = supRef.id
+              ? baseSupportOpts.replace(`value="${esc(supRef.id)}"`, `value="${esc(supRef.id)}" selected`)
+              : baseSupportOpts;
             supRows.push(`
               <div class="support-row">
                 <span class="orb orb-${color}"></span>
                 <input type="checkbox" class="sup-enable-chk" data-gidx="${idx}" data-sidx="${sIdx}" ${supRef.enabled !== false ? "checked" : ""} title="Activar/Desactivar soporte" />
                 <select class="mini-select sup-select" data-gidx="${idx}" data-sidx="${sIdx}" style="flex:1">
-                  ${supportOptsHtml(tags, supRef.id || "")}
+                  ${optsHtml}
                 </select>
                 ${renderRedDot(supIssues)}
                 <span class="muted-desc" style="font-size:11px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${sEv && sEv.supDef ? esc(lang === "en" ? sEv.supDef.descEn : sEv.supDef.descEs) : ""}</span>
@@ -1330,25 +1340,55 @@
     function refreshAllViews(saveNow = true) {
       const ev = evaluateCurrent(calcSetMode);
       updateGlobalBars(ev);
-      if (currentView === "builds") renderBuildsLibrary();
-      else if (currentView === "gems") renderGemsView(ev);
-      else if (currentView === "items") renderItemsView(ev);
-      else if (currentView === "stats") renderPobCalcSection(ev);
-      else if (currentView === "overview") renderOverviewView(ev);
-      else if (currentView === "export") {
-        const shareEl = document.getElementById("shareCodeInput");
-        const promptEl = document.getElementById("aiPromptOutput");
-        const incV2 = document.getElementById("includeV2SpecCheck");
-        if (shareEl) shareEl.value = codec.encodeBuildV2(activeBuildObj);
-        if (promptEl) {
-          let txt = buildApi.exportMarkdownGuide(activeBuildObj, session.langMode);
-          if (incV2 && incV2.checked) {
-            txt +=
-              "\n\n## Especificación Técnica Código v:2 (Para que la IA devuelva una build importable)\n" +
-              "Responde con un JSON válido codificado en Base64URL (`v:2`) con la estructura:\n" +
-              "`{ v:2, activeStage:0, meta:{n,sk,g,nt}, combatCfg:{enemyType,witherStacks,necroticStacks}, stages:[{ id, name, l, q, am, spBase, notes, tree:{c,a,m,s1,s2,as,ac,vc,an}, gems:{mainSkillIdx, groups:[{skillId,lvl,qual,sockets,set,enabled,supports:[{id,enabled}]}]}, items:{slots:{weapon1_main:{mode:'dual', specific:{rarity,baseId,uniqueId,prefixes:[{statId,val}],suffixes:[{statId,val}],runes:[]}, priorities:[{rank,statId,label,estVal}]}}, jewels:[]} }] }`";
+      try {
+        if (currentView === "tree") {
+          if (global.Poe2Planner.renderQuickDrawer) global.Poe2Planner.renderQuickDrawer();
+          renderer._resize();
+          renderer.needsRender = true;
+          renderer.render();
+        } else if (currentView === "builds") {
+          renderBuildsLibrary();
+        } else if (currentView === "gems") {
+          renderGemsView(ev);
+        } else if (currentView === "items") {
+          renderItemsView(ev);
+        } else if (currentView === "stats") {
+          renderPobCalcSection(ev);
+          if (global.Poe2Planner.renderStatsView) global.Poe2Planner.renderStatsView();
+        } else if (currentView === "overview") {
+          renderOverviewView(ev);
+        } else if (currentView === "export") {
+          const bNameEl = document.getElementById("buildNameInput");
+          const bSkillsEl = document.getElementById("buildSkillsInput");
+          const aiGoalEl = document.getElementById("aiGoalSelect");
+          const aiNotesEl = document.getElementById("aiNotesInput");
+          if (bNameEl) bNameEl.value = activeBuildObj.meta.n || "";
+          if (bSkillsEl) bSkillsEl.value = activeBuildObj.meta.sk || "";
+          if (aiGoalEl) aiGoalEl.value = activeBuildObj.meta.g || "full_build";
+          if (aiNotesEl) aiNotesEl.value = activeBuildObj.meta.nt || "";
+
+          const shareEl = document.getElementById("shareCodeInput");
+          const promptEl = document.getElementById("aiPromptOutput");
+          const incV2 = document.getElementById("includeV2SpecCheck");
+          if (shareEl) shareEl.value = codec.encodeBuildV2(activeBuildObj);
+          if (promptEl) {
+            let txt = buildApi.exportMarkdownGuide(activeBuildObj, session.langMode);
+            if (incV2 && incV2.checked) {
+              txt +=
+                "\n\n## Especificación Técnica Código v:2 (Para que la IA devuelva una build importable)\n" +
+                "Responde con un JSON válido codificado en Base64URL (`v:2`) con la estructura:\n" +
+                "`{ v:2, activeStage:0, meta:{n,sk,g,nt}, combatCfg:{enemyType,witherStacks,necroticStacks}, stages:[{ id, name, l, q, am, spBase, notes, tree:{c,a,m,s1,s2,as,ac,vc,an}, gems:{mainSkillIdx, groups:[{skillId,lvl,qual,sockets,set,enabled,supports:[{id,enabled}]}]}, items:{slots:{weapon1_main:{mode:'dual', specific:{rarity,baseId,uniqueId,prefixes:[{statId,val}],suffixes:[{statId,val}],runes:[]}, priorities:[{rank,statId,label,estVal}]}}, jewels:[]} }] }`";
+            }
+            promptEl.value = txt;
           }
-          promptEl.value = txt;
+        }
+      } catch (err) {
+        console.error("Error rendering view", currentView, err);
+        capturedErrors.push(err.message || String(err));
+        const rootMap = { gems: "gemsViewRoot", items: "itemsViewRoot", overview: "overviewViewRoot", builds: "buildsLibraryGrid" };
+        const errRoot = rootMap[currentView] && document.getElementById(rootMap[currentView]);
+        if (errRoot) {
+          errRoot.innerHTML = `<div class="panel-card" style="border-color:#ff4d4d"><h3 style="color:#ff8a8a">Error al renderizar la vista (${esc(currentView)})</h3><pre class="muted-desc">${esc(err.stack || err.message)}</pre></div>`;
         }
       }
       if (saveNow) syncActiveBuildToLibrary(true);
@@ -1609,6 +1649,19 @@
       if (el) el.addEventListener("change", () => setTimeout(() => refreshAllViews(true), 25));
     });
 
+    ["buildNameInput", "buildSkillsInput", "aiGoalSelect", "aiNotesInput", "includeV2SpecCheck"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("input", () => {
+        if (!activeBuildObj) return;
+        activeBuildObj.meta.n = document.getElementById("buildNameInput").value;
+        activeBuildObj.meta.sk = document.getElementById("buildSkillsInput").value;
+        activeBuildObj.meta.g = document.getElementById("aiGoalSelect").value;
+        activeBuildObj.meta.nt = document.getElementById("aiNotesInput").value;
+        refreshAllViews(true);
+      });
+    });
+
     // Global Red-Dot Hover Tooltip
     const reqTooltip = document.getElementById("reqTooltip");
     document.addEventListener("mouseover", (e) => {
@@ -1684,8 +1737,36 @@
       loadBuildIntoEditor(targetRec, targetRec.id);
       if (session.activeTab) switchView(session.activeTab);
 
+      if (desktop && desktop.isSmokeTest && desktop.reportSmokeReady) {
+        const tabsToAudit = ["builds", "gems", "items", "stats", "overview", "export", "tree"];
+        const metrics = {};
+        for (const t of tabsToAudit) {
+          switchView(t);
+          if (t === "gems") metrics.gemCardsCount = document.querySelectorAll("#gemsViewRoot .gem-card").length;
+          if (t === "items") metrics.itemSlotsCount = document.querySelectorAll("#itemsViewRoot .slot-btn").length;
+          if (t === "overview") metrics.overviewTablesCount = document.querySelectorAll("#overviewViewRoot .compare-table").length;
+        }
+        const canvasEl = document.getElementById("treeCanvas");
+        const clsEl = document.getElementById("classSelect");
+        desktop.reportSmokeReady({
+          errors: capturedErrors,
+          builds: library.builds.length,
+          activeBuild: targetRec.name,
+          skillsCatalog: catalog.skillGems.length,
+          supportsCatalog: catalog.supportGems.length,
+          classOptionsCount: clsEl ? clsEl.options.length : 0,
+          canvasWidth: canvasEl ? canvasEl.width : 0,
+          canvasHeight: canvasEl ? canvasEl.height : 0,
+          gemCardsCount: metrics.gemCardsCount || 0,
+          itemSlotsCount: metrics.itemSlotsCount || 0,
+          overviewTablesCount: metrics.overviewTablesCount || 0,
+        });
+        return;
+      }
+
       if (desktop && desktop.reportSmokeReady) {
         desktop.reportSmokeReady({
+          errors: capturedErrors,
           builds: library.builds.length,
           activeBuild: targetRec.name,
           skillsCatalog: catalog.skillGems.length,
@@ -1693,9 +1774,10 @@
         });
       }
 
-      // Auto-check official GGG patch notes in background if desktop and stale (> 12h)
-      if (desktop && (!patchCache.lastCheckedAt || Date.now() - Date.parse(patchCache.lastCheckedAt) > 12 * 3600 * 1000)) {
-        desktop.checkForPatchUpdates({ force: false }).then((res) => {
+      // Auto-check official GGG patch notes in background if stale (> 12h) or legacy PoE 1 forum cache ("3.*")
+      const isLegacyPoe1Patch = /^3\./.test(String(patchCache.patchVersion || ""));
+      if (desktop && (isLegacyPoe1Patch || !patchCache.lastCheckedAt || Date.now() - Date.parse(patchCache.lastCheckedAt) > 12 * 3600 * 1000)) {
+        desktop.checkForPatchUpdates({ force: isLegacyPoe1Patch }).then((res) => {
           if (res && res.patchCache) {
             patchCache = res.patchCache;
             catalog.rebuild(patchCache);

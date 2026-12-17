@@ -20,12 +20,22 @@ function pairTradeItemsEnEs(enData, esData) {
     const entries = Array.isArray(grp.entries) ? grp.entries : [];
     const grpId = String(grp.id || "").toLowerCase();
 
+    const uncutSkillIdx =
+      grpId === "gem"
+        ? entries.findIndex((x) => String(x.type || x.name || "") === "Uncut Skill Gem")
+        : -1;
+    const uncutSupportIdx =
+      grpId === "gem"
+        ? entries.findIndex((x) => String(x.type || x.name || "") === "Uncut Support Gem")
+        : -1;
+
     for (let i = 0; i < entries.length; i++) {
       const enEntry = entries[i];
       const esEntry = esEntries[i] || enEntry;
       const nameEn = enEntry.name || enEntry.type || enEntry.text || "";
       const nameEs = esEntry.name || esEntry.type || esEntry.text || nameEn;
       if (!nameEn) continue;
+      if (/^Uncut\s+(Spirit|Skill|Support)\s+Gem/i.test(nameEn)) continue;
 
       const isUnique = Boolean(enEntry.flags && enEntry.flags.unique);
       const id = `ggg_${grpId}_${nameEn.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
@@ -41,10 +51,29 @@ function pairTradeItemsEnEs(enData, esData) {
           source: "ggg-trade2",
         });
       } else if (grpId.includes("gem") || grpId === "gems") {
-        if (nameEn.toLowerCase().includes("support") || (enEntry.disc || "").includes("support")) {
-          extraSupports.push({ id, nameEn, nameEs, source: "ggg-trade2" });
+        const isSup =
+          (uncutSkillIdx >= 0 && i > uncutSkillIdx) ||
+          (uncutSupportIdx >= 0 && i > uncutSupportIdx) ||
+          nameEn.toLowerCase().includes("support") ||
+          (enEntry.disc || "").includes("support");
+        if (isSup) {
+          extraSupports.push({
+            id,
+            familyId: id,
+            nameEn,
+            nameEs,
+            color: "green",
+            source: "ggg-trade2",
+          });
         } else {
-          extraSkills.push({ id, nameEn, nameEs, source: "ggg-trade2" });
+          extraSkills.push({
+            id,
+            nameEn,
+            nameEs,
+            kind: uncutSkillIdx >= 0 && i < uncutSkillIdx && i < 151 ? "spirit" : "active",
+            color: "green",
+            source: "ggg-trade2",
+          });
         }
       } else {
         extraBases.push({

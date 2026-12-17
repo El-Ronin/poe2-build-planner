@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("poe2Desktop", {
   isDesktop: true,
   isDevMode: process.argv.includes("--dev"),
+  isSmokeTest: process.argv.includes("--smoke-test"),
   loadState: () => ipcRenderer.invoke("poe2:loadState"),
   saveLibrary: (library) => ipcRenderer.invoke("poe2:saveLibrary", library),
   saveSession: (session) => ipcRenderer.invoke("poe2:saveSession", session),
