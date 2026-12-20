@@ -11,6 +11,15 @@ contextBridge.exposeInMainWorld("poe2Desktop", {
   saveSession: (session) => ipcRenderer.invoke("poe2:saveSession", session),
   getPatchCache: () => ipcRenderer.invoke("poe2:getPatchCache"),
   checkForPatchUpdates: (opts) => ipcRenderer.invoke("poe2:checkPatchUpdates", opts || {}),
+  getAppUpdateInfo: () => ipcRenderer.invoke("poe2:getAppUpdateInfo"),
+  checkAppUpdate: (opts) => ipcRenderer.invoke("poe2:checkAppUpdate", opts || {}),
+  applyAppUpdate: (opts) => ipcRenderer.invoke("poe2:applyAppUpdate", opts || {}),
+  openExternalRepoUrl: (url) => ipcRenderer.invoke("poe2:openExternalRepoRelease", url),
+  onAppUpdateProgress: (cb) => {
+    const fn = (_ev, data) => cb(data);
+    ipcRenderer.on("poe2:appUpdateProgress", fn);
+    return () => ipcRenderer.removeListener("poe2:appUpdateProgress", fn);
+  },
   exportFileDialog: (opts) => ipcRenderer.invoke("poe2:exportFileDialog", opts || {}),
   importFileDialog: (opts) => ipcRenderer.invoke("poe2:importFileDialog", opts || {}),
   exportLibraryBackup: () => ipcRenderer.invoke("poe2:exportLibraryBackup"),
