@@ -14,6 +14,7 @@
     const { engine, renderer } = global.Poe2Planner;
     const i18n = global.Poe2I18n;
     const codec = global.Poe2CodecV2;
+    const gemFilter = global.Poe2GemFilter || null;
     const gemEngine = global.Poe2GemEngine;
     const itemEngine = global.Poe2ItemEngine;
     const calcEngine = global.Poe2CalcEngine;
@@ -36,9 +37,41 @@
     let currentView = "tree";
     let selectedSlotId = "weapon1_main";
     let calcSetMode = "set1";
-    let gemFilterText = "";
     let libFilterText = "";
     let patchSyncLogs = [];
+
+    // Item editor live filter state (reset when switching slots)
+    let specItemSearch = "";
+    let specItemTypeFilter = "all";
+
+    // Gem Explorer state
+    let gemExplorerOpen = false;
+    let gemExplorerTarget = null; // null | { gidx, sidx: null | number (-1 = append support) }
+    const gemExplorerFilters = {
+      category: "all",
+      color: "all",
+      branch: "all",
+      damageType: "all",
+      weapon: "all",
+      tag: "all",
+      onlyCompatible: false,
+      query: "",
+    };
+
+    // Tree Jewels drawer focus state
+    let focusedJewelSocketId = null;
+
+    // App Updater state
+    const appUpdateState = {
+      info: null,
+      checkResult: null,
+      checking: false,
+      applying: false,
+      confirmPending: false,
+      progress: null,
+      applyResult: null,
+      unsubscribeProgress: null,
+    };
 
     const esc = (s) =>
       String(s || "")
@@ -62,6 +95,58 @@
       return `<span class="req-dot${large ? " req-dot-lg" : ""}" data-req-issues="${payload}"></span>`;
     }
 
+    // =========================================================================
+    // GEM VISUAL HELPERS (COLOR/HYBRID ORBS & CARVING BRANCH BADGES)
+    // =========================================================================
+    function getBranchPillClass(branchInfo) {
+      if (!branchInfo || !branchInfo.id) return "";
+      const id = String(branchInfo.id);
+      if (id === "spirit") return "branch-spirit";
+      if (id === "occult") return "branch-occult";
+      if (id === "elemental") return "branch-elemental";
+      if (id === "sup_str") return "branch-sup-str";
+      if (id === "sup_dex") return "branch-sup-dex";
+      if (id === "sup_int") return "branch-sup-int";
+      return "";
+    }
+
+    function renderGemOrb(gemDef, isSupport = false) {
+      if (!gemDef) return `<span class="gem-orb orb-green" title=""></span>`;
+      if (gemFilter) {
+        const orbCls = gemFilter.getGemOrbClass(gemDef);
+        const attrLbl = gemFilter.getGemAttrLabel(gemDef, session.langMode);
+        return `<span class="${esc(orbCls)}" title="${esc(attrLbl)}"></span>`;
+      }
+      const c = gemDef.color || "green";
+      return `<span class="gem-orb orb-${esc(c)}" title="${esc(isSupport ? "Asistencia" : "Gema")}"></span>`;
+    }
+
+    function renderBranchPill(gemDef, isSupport = false) {
+      if (!gemDef || !gemFilter) return "";
+      const info = gemFilter.getGemBranchInfo(gemDef, isSupport, session.langMode);
+      if (!info || !info.label) return "";
+      const extraCls = getBranchPillClass(info);
+      return `<span class="branch-pill${extraCls ? ` ${extraCls}` : ""}" title="${esc(info.label)}">${esc(info.label)}</span>`;
+    }
+
+    function formatGemOpt(gemDef, opts = {}) {
+      if (gemFilter) {
+        return gemFilter.formatGemSelectOption(gemDef, {
+          isSupport: Boolean(opts.isSupport),
+          langMode: session.langMode,
+          compatOk: opts.compatOk,
+        });
+      }
+      const base = i18n.formatName(gemDef, session.langMode);
+      const prefix = typeof opts.compatOk === "boolean" ? (opts.compatOk ? "✓ " : "⚠ ") : "";
+      const sp = !opts.isSupport && gemDef.spiritCost ? ` [${gemDef.spiritCost} Esp]` : "";
+      return `${prefix}${base}${sp}`;
+    }
+
+    function stripRawColorSuffix(text) {
+      return String(text || "").replace(/\s*\(\s*(?:GREEN|BLUE|RED)\s*\)/gi, "").trim();
+    }
+
     function getActiveStage() {
       if (!activeBuildObj || !activeBuildObj.stages.length) return null;
       const idx = Math.max(0, Math.min(activeBuildObj.stages.length - 1, activeBuildObj.activeStage || 0));
@@ -78,7 +163,7 @@
       return { stage, calc, val };
     }
 
-    function syncActiveBuildToLibrary(saveToDisk = true) {
+    function syncActiveBuildToLibrary(saveToDisk = true, precomputedEv = null) {
       if (!activeBuildObj) return;
       const stage = getActiveStage();
       if (stage) buildApi.syncStageTreeFromEngine(stage);
@@ -86,7 +171,12 @@
       const code = codec.encodeBuildV2(activeBuildObj);
       const cls = engine.getActiveClass();
       const asc = engine.getActiveAscendancy();
-      const ev = evaluateCurrent("set1");
+      const ev =
+        precomputedEv && calcSetMode === "set1"
+          ? precomputedEv
+          : precomputedEv && precomputedEv.calc && precomputedEv.val
+          ? precomputedEv
+          : evaluateCurrent("set1");
       const entryId = library.activeBuildId || `bld_${Date.now().toString(36)}`;
       library.activeBuildId = entryId;
 
@@ -149,7 +239,6 @@
       if (global.Poe2Planner.populateClassSelect) global.Poe2Planner.populateClassSelect();
       if (global.Poe2Planner.populateAscendancySelect) global.Poe2Planner.populateAscendancySelect();
 
-      // Sync existing Poe2Planner topbar selects
       const classSelect = document.getElementById("classSelect");
       const ascSelect = document.getElementById("ascendancySelect");
       if (classSelect) {
@@ -166,6 +255,106 @@
       renderer.centerOnClassStart();
       renderer.needsRender = true;
       refreshAllViews(true);
+    }
+
+    // =========================================================================
+    // CENTRALIZED READ-ONLY / EDIT MODE ENFORCEMENT
+    // =========================================================================
+    function applyLockState(el, locked, useReadOnly = false) {
+      if (!el) return;
+      if (useReadOnly && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.type !== "checkbox") {
+        el.readOnly = locked;
+        el.classList.toggle("locked-control", locked);
+      } else {
+        el.disabled = locked;
+        el.classList.toggle("locked-control", locked);
+      }
+    }
+
+    function syncReadOnlyControls() {
+      const locked = Boolean(session.viewOnly);
+      const appEl = document.getElementById("app");
+      if (appEl) appEl.classList.toggle("is-view-only", locked);
+      if (document.body) document.body.classList.toggle("is-view-only", locked);
+
+      // Toggle button
+      const voBtn = document.getElementById("viewEditToggleBtn");
+      if (voBtn) {
+        voBtn.classList.remove("mode-edit", "mode-view", "active");
+        if (locked) {
+          voBtn.classList.add("mode-view");
+          voBtn.textContent = "🔒 SOLO LECTURA";
+          voBtn.title = "Modo Solo Lectura activo — haz clic para activar edición";
+        } else {
+          voBtn.classList.add("mode-edit");
+          voBtn.textContent = "✏️ MODO EDICIÓN";
+          voBtn.title = "Modo Edición activo — haz clic para bloquear en Solo Lectura";
+        }
+      }
+
+      // Banner below subbar
+      const banner = document.getElementById("readOnlyBanner");
+      if (banner) banner.classList.toggle("hidden", !locked);
+
+      // Global topbar/subbar/tree mutable controls
+      [
+        "classSelect",
+        "ascendancySelect",
+        "levelInput",
+        "questInput",
+        "ascMaxSelect",
+        "spiritBaseSelect",
+        "addStageBtn",
+        "cloneStageBtn",
+        "renameStageBtn",
+        "deleteStageBtn",
+        "resetTreeBtn",
+        "autoAttrSelect",
+      ].forEach((id) => applyLockState(document.getElementById(id), locked));
+
+      document.querySelectorAll(".mode-btn").forEach((el) => applyLockState(el, locked));
+
+      // Gems tab mutable controls (keep explorer toggle/filters/search & skill/support search buttons enabled!)
+      const viewGems = document.getElementById("view-gems");
+      if (viewGems) {
+        viewGems
+          .querySelectorAll(
+            "#addSkillGemBtn, .gem-skill-select, .gem-enable-chk, .gem-lvl-inp, .gem-qual-inp, .gem-sock-sel, .gem-set-sel, .gem-main-btn, .gem-del-btn, .sup-enable-chk, .sup-select, .sup-del-btn, .sup-add-btn"
+          )
+          .forEach((el) => applyLockState(el, locked));
+      }
+
+      // Items tab mutable controls (keep slot-btn, specItemSearchInp, specItemTypeFilter, jumpToTreeJewelsBtn unlocked!)
+      const viewItems = document.getElementById("view-items");
+      if (viewItems) {
+        viewItems
+          .querySelectorAll(
+            "#addPrioBtn, .prio-stat-sel, .prio-label-inp, .prio-val-inp, .prio-up-btn, .prio-dn-btn, .prio-del-btn, #clearSpecItemBtn, #specRaritySel, #specBaseSel, #specUniqueSel, .add-affix-btn, .spec-affix-sel, .spec-affix-val, .spec-affix-del, #addRuneBtn, .rune-sel, .rune-del-btn, #amuletAnointSelect, .add-jewel-btn, .del-jewel-btn, .jewel-rarity-sel, .jewel-base-sel, .jewel-unique-sel, .jmod-sel, .jmod-val, .add-jmod-btn, .del-jmod-btn"
+          )
+          .forEach((el) => applyLockState(el, locked));
+      }
+
+      // Tree Jewels Drawer mutable controls (keep close, go-items, and center buttons unlocked!)
+      const jewelsDrawer = document.getElementById("treeJewelsDrawer");
+      if (jewelsDrawer) {
+        jewelsDrawer
+          .querySelectorAll(
+            "#drawerAddJewelBtn, .del-jewel-btn, .jewel-rarity-sel, .jewel-base-sel, .jewel-unique-sel, .jmod-sel, .jmod-val, .add-jmod-btn, .del-jmod-btn"
+          )
+          .forEach((el) => applyLockState(el, locked));
+      }
+
+      // Overview tab notes textarea
+      const ovNotes = document.getElementById("ovStageNotesInp");
+      if (ovNotes) applyLockState(ovNotes, locked, true);
+
+      // Export tab metadata & import controls (keep copy/download buttons unlocked!)
+      ["buildNameInput", "buildSkillsInput", "aiNotesInput", "importCodeInput"].forEach((id) =>
+        applyLockState(document.getElementById(id), locked, true)
+      );
+      ["aiGoalSelect", "includeV2SpecCheck", "importCodeBtn", "saveBuildBtn", "saveBuildCopyBtn"].forEach((id) =>
+        applyLockState(document.getElementById(id), locked)
+      );
     }
 
     function detectImpactsForActiveBuild() {
@@ -254,10 +443,13 @@
       document.getElementById("dotTabStats").classList.toggle("hidden", val.byTab.stats === 0);
       document.getElementById("dotTabOverview").classList.toggle("hidden", val.issues.length === 0);
 
-      // View-Only toggle button
-      const voBtn = document.getElementById("viewEditToggleBtn");
-      voBtn.classList.toggle("active", session.viewOnly);
-      voBtn.textContent = session.viewOnly ? "👁️ Solo Vista" : "✏️ Edición";
+      // Jewels drawer toggle counter
+      const jCount = ((stage.items && stage.items.jewels) || []).length;
+      const sCount = ((calc.treeAgg && calc.treeAgg.jewelSockets) || []).length;
+      const jToggleBtn = document.getElementById("jewelsDrawerToggleBtn");
+      if (jToggleBtn) jToggleBtn.textContent = `💠 Joyas (${jCount}/${sCount})`;
+      const jDrawerMeta = document.getElementById("treeJewelsDrawerMeta");
+      if (jDrawerMeta) jDrawerMeta.textContent = `${jCount} configuradas / ${sCount} huecos asignados`;
 
       // Stage pills
       const spContainer = document.getElementById("stagesPills");
@@ -282,6 +474,17 @@
       // Patch impact badge
       const impacts = detectImpactsForActiveBuild();
       document.getElementById("patchImpactBadge").classList.toggle("hidden", impacts.length === 0);
+
+      // App update badge
+      const updBadge = document.getElementById("appUpdateBadge");
+      if (updBadge) {
+        updBadge.classList.toggle(
+          "hidden",
+          !(appUpdateState.checkResult && appUpdateState.checkResult.state === "update_available")
+        );
+      }
+
+      syncReadOnlyControls();
     }
 
     function switchView(view) {
@@ -298,11 +501,339 @@
     }
 
     // =========================================================================
+    // TREE JEWELS DRAWER & SHARED JEWELS MANAGER
+    // =========================================================================
+    function buildJewelDefault() {
+      const jewelBases = catalog.getBasesForSlot("jewel");
+      const preferredBase = jewelBases.find((b) => b.id === "emerald_jewel") || jewelBases[0];
+      const jewelAffixes = catalog.affixes.filter((a) => a.kind === "jewel");
+      const preferredMod = jewelAffixes.find((a) => a.id === "jewel_poison_faster") || jewelAffixes[0];
+      return {
+        id: `j_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        rarity: "rare",
+        baseId: preferredBase ? preferredBase.id : "emerald_jewel",
+        uniqueId: null,
+        mods: preferredMod
+          ? [{ statId: preferredMod.id, val: preferredMod.defaultVal !== undefined ? preferredMod.defaultVal : 6 }]
+          : [],
+      };
+    }
+
+    function buildJewelDefaultMod() {
+      const jewelAffixes = catalog.affixes.filter((a) => a.kind === "jewel");
+      const preferred = jewelAffixes.find((a) => a.id === "jewel_poison_mag") || jewelAffixes[0];
+      return preferred
+        ? { statId: preferred.id, val: preferred.defaultVal !== undefined ? preferred.defaultVal : 16 }
+        : { statId: "", val: 0 };
+    }
+
+    function buildJewelsManagerHtml(stage, calc, lang, options = {}) {
+      const sockets = (calc.treeAgg && calc.treeAgg.jewelSockets) || [];
+      const jewels = (stage.items && stage.items.jewels) || [];
+      const jewelBases = catalog.getBasesForSlot("jewel");
+      const jewelUniques = catalog.getUniquesForSlot("jewel");
+      const jewelAffixes = catalog.affixes.filter((a) => a.kind === "jewel");
+      const compact = Boolean(options.compact);
+
+      const socketsHtml =
+        sockets.length === 0
+          ? `<div class="muted-desc" style="font-size:11.5px">Ningún hueco de joya asignado todavía en el Árbol Pasivo.</div>`
+          : `<div style="display:flex;flex-direction:column;gap:6px">
+              ${sockets
+                .map((s, idx) => {
+                  const nid = String(s.nid || s.id || "");
+                  const isFocused = focusedJewelSocketId && String(focusedJewelSocketId) === nid;
+                  const nodeLabel = (s.node && s.node.name) || s.name || `Hueco de Joya #${idx + 1}`;
+                  return `
+                    <div class="jewel-socket-card" style="${isFocused ? "border-color:#96fff0;box-shadow:0 0 10px rgba(86,194,176,0.35)" : ""}">
+                      <div class="card-head-row" style="gap:6px">
+                        <div style="min-width:0;flex:1">
+                          <strong style="color:#8bf5e2;font-size:12px">💠 ${esc(nodeLabel)}</strong>
+                          <div class="muted-desc" style="font-size:10.5px">Nodo #${esc(nid)}${s.sourceType ? ` · ${esc(s.sourceType)}` : ""}</div>
+                        </div>
+                        <button type="button" class="stage-action-btn jewel-center-btn" data-nid="${esc(nid)}" title="Centrar cámara del árbol en este hueco de joya">📍 Centrar</button>
+                      </div>
+                    </div>`;
+                })
+                .join("")}
+            </div>`;
+
+      const jewelsHtml =
+        jewels.length === 0
+          ? `<div class="muted-desc" style="font-size:11.5px">No hay joyas configuradas en esta etapa. Pulsa "+ Añadir Joya" para configurar una.</div>`
+          : `<div class="${compact ? "" : "grid-2"}" style="${compact ? "display:flex;flex-direction:column;gap:8px" : ""}">
+              ${jewels
+                .map((j, jIdx) => {
+                  const rarity = j.rarity === "unique" || j.rarity === "magic" ? j.rarity : "rare";
+                  const uniqueDef = rarity === "unique" && j.uniqueId ? catalog.getUniqueItem(j.uniqueId) : null;
+                  const baseDef = j.baseId ? catalog.getBaseItem(j.baseId) : null;
+                  const headerName =
+                    rarity === "unique" && uniqueDef
+                      ? i18n.formatName(uniqueDef, lang)
+                      : baseDef
+                      ? i18n.formatName(baseDef, lang)
+                      : j.baseId || "Joya";
+                  return `
+                    <div class="jewel-card rarity-${esc(rarity)}">
+                      <div class="card-head-row" style="gap:6px">
+                        <strong style="font-size:12.5px;color:${rarity === "unique" ? "#f2a359" : rarity === "magic" ? "#8ab4ff" : "#f2d28b"}">
+                          💠 Joya #${jIdx + 1}: ${esc(headerName)}
+                        </strong>
+                        <button type="button" class="icon-btn del-jewel-btn" data-jidx="${jIdx}" title="Eliminar joya">✕</button>
+                      </div>
+                      <div class="jewel-card-meta-row">
+                        <select class="mini-select jewel-rarity-sel" data-jidx="${jIdx}" title="Rareza de la joya">
+                          <option value="rare"${rarity === "rare" ? " selected" : ""}>Rara</option>
+                          <option value="magic"${rarity === "magic" ? " selected" : ""}>Mágica</option>
+                          <option value="unique"${rarity === "unique" ? " selected" : ""}>Única</option>
+                        </select>
+                        ${
+                          rarity === "unique"
+                            ? `<select class="mini-select jewel-unique-sel" data-jidx="${jIdx}" style="flex:1;min-width:140px">
+                                <option value="">— Elegir Joya Única —</option>
+                                ${jewelUniques
+                                  .map(
+                                    (u) =>
+                                      `<option value="${esc(u.id)}"${j.uniqueId === u.id ? " selected" : ""}>${esc(catalog.formatItemOptionLabel(u, lang))}</option>`
+                                  )
+                                  .join("")}
+                              </select>`
+                            : `<select class="mini-select jewel-base-sel" data-jidx="${jIdx}" style="flex:1;min-width:140px">
+                                <option value="">— Elegir Base de Joya —</option>
+                                ${jewelBases
+                                  .map(
+                                    (b) =>
+                                      `<option value="${esc(b.id)}"${j.baseId === b.id ? " selected" : ""}>${esc(catalog.formatItemOptionLabel(b, lang))}</option>`
+                                  )
+                                  .join("")}
+                              </select>`
+                        }
+                      </div>
+                      ${
+                        rarity === "unique"
+                          ? uniqueDef
+                            ? `<div class="muted-desc" style="font-size:11px;line-height:1.4">
+                                ${(uniqueDef.mods || []).map((m) => esc(itemEngine.formatModText(m, catalog, lang))).join("<br/>")}
+                              </div>`
+                            : `<div class="muted-desc" style="font-size:11px">Selecciona una joya única de la lista.</div>`
+                          : `<div style="display:flex;flex-direction:column;gap:4px">
+                              ${(j.mods || [])
+                                .map(
+                                  (jm, mIdx) => `
+                                <div class="affix-row" style="margin-bottom:0">
+                                  <select class="mini-select jmod-sel" data-jidx="${jIdx}" data-midx="${mIdx}" style="flex:1;min-width:0">
+                                    <option value="">— Modificador —</option>
+                                    ${jewelAffixes
+                                      .map(
+                                        (a) =>
+                                          `<option value="${esc(a.id)}"${a.id === jm.statId ? " selected" : ""}>${esc(i18n.formatName(a, lang))}</option>`
+                                      )
+                                      .join("")}
+                                  </select>
+                                  <input type="number" class="mini-input mini-input-num jmod-val" data-jidx="${jIdx}" data-midx="${mIdx}" value="${jm.val ?? 6}" />
+                                  <button type="button" class="icon-btn del-jmod-btn" data-jidx="${jIdx}" data-midx="${mIdx}" title="Quitar modificador">✕</button>
+                                </div>`
+                                )
+                                .join("")}
+                              <div>
+                                <button type="button" class="stage-action-btn add-jmod-btn" data-jidx="${jIdx}">+ Modificador de Joya</button>
+                              </div>
+                            </div>`
+                      }
+                    </div>`;
+                })
+                .join("")}
+            </div>`;
+
+      return { socketsHtml, jewelsHtml, socketsCount: sockets.length, jewelsCount: jewels.length };
+    }
+
+    function wireJewelsManagerEvents(container, stage) {
+      if (!container || !stage) return;
+
+      container.querySelectorAll(".jewel-center-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const nid = btn.dataset.nid;
+          if (!nid) return;
+          focusedJewelSocketId = nid;
+          if (currentView !== "tree") switchView("tree");
+          if (global.Poe2Planner && typeof global.Poe2Planner.jumpToNode === "function") {
+            global.Poe2Planner.jumpToNode(nid);
+          }
+          renderTreeJewelsDrawer(evaluateCurrent());
+        })
+      );
+
+      if (session.viewOnly) return;
+
+      container.querySelectorAll(".add-jewel-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          if (!Array.isArray(stage.items.jewels)) stage.items.jewels = [];
+          stage.items.jewels.push(buildJewelDefault());
+          refreshAllViews();
+        })
+      );
+
+      container.querySelectorAll(".del-jewel-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          stage.items.jewels.splice(Number(btn.dataset.jidx), 1);
+          refreshAllViews();
+        })
+      );
+
+      container.querySelectorAll(".jewel-rarity-sel").forEach((sel) =>
+        sel.addEventListener("change", () => {
+          const j = stage.items.jewels[Number(sel.dataset.jidx)];
+          if (!j) return;
+          j.rarity = sel.value;
+          if (j.rarity === "unique") {
+            j.baseId = null;
+            const uList = catalog.getUniquesForSlot("jewel");
+            if (!j.uniqueId && uList[0]) j.uniqueId = uList[0].id;
+          } else {
+            j.uniqueId = null;
+            const bList = catalog.getBasesForSlot("jewel");
+            if (!j.baseId && bList[0]) j.baseId = bList[0].id;
+            if (!Array.isArray(j.mods)) j.mods = [];
+          }
+          refreshAllViews();
+        })
+      );
+
+      container.querySelectorAll(".jewel-base-sel").forEach((sel) =>
+        sel.addEventListener("change", () => {
+          const j = stage.items.jewels[Number(sel.dataset.jidx)];
+          if (!j) return;
+          j.baseId = sel.value || null;
+          j.uniqueId = null;
+          refreshAllViews();
+        })
+      );
+
+      container.querySelectorAll(".jewel-unique-sel").forEach((sel) =>
+        sel.addEventListener("change", () => {
+          const j = stage.items.jewels[Number(sel.dataset.jidx)];
+          if (!j) return;
+          j.uniqueId = sel.value || null;
+          j.baseId = null;
+          refreshAllViews();
+        })
+      );
+
+      container.querySelectorAll(".add-jmod-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const j = stage.items.jewels[Number(btn.dataset.jidx)];
+          if (!j) return;
+          if (!Array.isArray(j.mods)) j.mods = [];
+          j.mods.push(buildJewelDefaultMod());
+          refreshAllViews();
+        })
+      );
+
+      container.querySelectorAll(".del-jmod-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const j = stage.items.jewels[Number(btn.dataset.jidx)];
+          if (!j || !Array.isArray(j.mods)) return;
+          j.mods.splice(Number(btn.dataset.midx), 1);
+          refreshAllViews();
+        })
+      );
+
+      container.querySelectorAll(".jmod-sel").forEach((sel) =>
+        sel.addEventListener("change", () => {
+          const j = stage.items.jewels[Number(sel.dataset.jidx)];
+          if (!j || !j.mods[Number(sel.dataset.midx)]) return;
+          j.mods[Number(sel.dataset.midx)].statId = sel.value;
+          const af = catalog.getAffix(sel.value);
+          if (af && af.defaultVal !== undefined) {
+            j.mods[Number(sel.dataset.midx)].val = Number(af.defaultVal) || 0;
+          }
+          refreshAllViews();
+        })
+      );
+
+      container.querySelectorAll(".jmod-val").forEach((inp) =>
+        inp.addEventListener("change", () => {
+          const j = stage.items.jewels[Number(inp.dataset.jidx)];
+          if (!j || !j.mods[Number(inp.dataset.midx)]) return;
+          j.mods[Number(inp.dataset.midx)].val = Number(inp.value) || 0;
+          refreshAllViews();
+        })
+      );
+    }
+
+    function renderTreeJewelsDrawer(ev) {
+      const body = document.getElementById("treeJewelsDrawerBody");
+      const meta = document.getElementById("treeJewelsDrawerMeta");
+      if (!body || !ev) return;
+      const { stage, calc } = ev;
+      const res = buildJewelsManagerHtml(stage, calc, session.langMode, { compact: true });
+      if (meta) {
+        meta.textContent = `${res.jewelsCount} configuradas / ${res.socketsCount} huecos asignados`;
+      }
+      body.innerHTML = `
+        <div class="kpi-box" style="display:flex;flex-direction:column;gap:6px;border-color:rgba(74,168,152,0.45)">
+          <div class="kpi-label" style="color:#8bf5e2;font-weight:700">Huecos Asignados en el Árbol (${res.socketsCount})</div>
+          ${res.socketsHtml}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div class="kpi-label" style="color:var(--gold-bright);font-weight:700">Joyas Configuradas (${res.jewelsCount})</div>
+          ${res.jewelsHtml}
+        </div>
+      `;
+      wireJewelsManagerEvents(body, stage);
+      syncReadOnlyControls();
+    }
+
+    function setRightDrawerState(which) {
+      const quickDrawer = document.getElementById("quickSummaryDrawer");
+      const jewelsDrawer = document.getElementById("treeJewelsDrawer");
+      const toggleStack = document.querySelector(".tree-drawer-toggles");
+      if (!quickDrawer || !jewelsDrawer) return;
+
+      if (which === "jewels") {
+        quickDrawer.classList.add("collapsed");
+        jewelsDrawer.classList.remove("collapsed");
+      } else if (which === "quick") {
+        jewelsDrawer.classList.add("collapsed");
+        quickDrawer.classList.remove("collapsed");
+      } else {
+        quickDrawer.classList.add("collapsed");
+        jewelsDrawer.classList.add("collapsed");
+      }
+
+      const anyOpen = !quickDrawer.classList.contains("collapsed") || !jewelsDrawer.classList.contains("collapsed");
+      if (toggleStack) toggleStack.classList.toggle("hidden", anyOpen);
+      // Keep original toggle button visible state consistent when app.js inspects quickDrawer
+      const drawerToggleBtn = document.getElementById("drawerToggleBtn");
+      if (drawerToggleBtn && !anyOpen) drawerToggleBtn.classList.remove("hidden");
+    }
+
+    function openTreeJewelsDrawer(nid = null) {
+      if (nid !== null && nid !== undefined) focusedJewelSocketId = String(nid);
+      if (currentView !== "tree") switchView("tree");
+      setRightDrawerState("jewels");
+      renderTreeJewelsDrawer(evaluateCurrent());
+    }
+
+    // =========================================================================
     // TAB 0: MIS BUILDS (BIBLIOTECA PERSISTENTE + CAMBIO RÁPIDO)
     // =========================================================================
     function renderBuildsLibrary() {
       const grid = document.getElementById("buildsLibraryGrid");
       if (!grid) return;
+
+      // Inject an updater button in the builds toolbar card once
+      const toolbarBtns = document.querySelector(".builds-toolbar-card .btn-row");
+      if (toolbarBtns && !document.getElementById("libAppUpdateBtn")) {
+        const updBtn = document.createElement("button");
+        updBtn.id = "libAppUpdateBtn";
+        updBtn.className = "btn-secondary";
+        updBtn.textContent = "⬆️ Actualizar App";
+        updBtn.addEventListener("click", () => openAppUpdateModal());
+        toolbarBtns.appendChild(updBtn);
+      }
+
       const q = i18n.normalizeSearch(libFilterText);
       const list = (library.builds || []).filter((b) => {
         if (!q) return true;
@@ -361,7 +892,7 @@
             session.viewOnly = act === "view";
             loadBuildIntoEditor(rec, id);
             switchView(act === "view" ? "overview" : "tree");
-            showToast(`Build "${rec.name}" abierta (${act === "view" ? "Solo Vista" : "Edición"}).`);
+            showToast(`Build "${rec.name}" abierta (${act === "view" ? "Solo Lectura" : "Edición"}).`);
           } else if (act === "copy") {
             navigator.clipboard.writeText(rec.code).then(() => showToast("Código v:2 copiado."));
           } else if (act === "md") {
@@ -397,8 +928,120 @@
     }
 
     // =========================================================================
-    // TAB 2: GEMAS DE HABILIDAD, ESPÍRITU Y ASISTENCIA
+    // TAB 2: GEMAS DE HABILIDAD, ESPÍRITU, ORBES, RAMAS & EXPLORADOR AVANZADO
     // =========================================================================
+    function getExplorerCompatTags(stage) {
+      if (!stage || !stage.gems || !Array.isArray(stage.gems.groups)) return null;
+      const gidx =
+        gemExplorerTarget && typeof gemExplorerTarget.gidx === "number"
+          ? gemExplorerTarget.gidx
+          : stage.gems.mainSkillIdx || 0;
+      const grp = stage.gems.groups[gidx];
+      if (!grp || !grp.skillId) return null;
+      const sk = catalog.getSkill(grp.skillId);
+      return sk && Array.isArray(sk.tags) ? sk.tags : null;
+    }
+
+    function renderGemExplorerResults(stage) {
+      const resultsEl = document.getElementById("gemExplorerResults");
+      const countEl = document.getElementById("gemExplorerCount");
+      if (!resultsEl || !stage) return;
+
+      const lang = session.langMode;
+      const compatTags = getExplorerCompatTags(stage);
+      const list = gemFilter
+        ? gemFilter.filterCatalogGems(catalog, Object.assign({}, gemExplorerFilters, { compatibleWithTags: compatTags, langMode: lang }))
+        : [];
+
+      if (countEl) countEl.textContent = `${list.length} resultado(s)`;
+
+      if (list.length === 0) {
+        resultsEl.innerHTML = `<div class="muted-desc" style="padding:10px;grid-column:1/-1">No hay gemas que coincidan con los filtros actuales.</div>`;
+        return;
+      }
+
+      resultsEl.innerHTML = list
+        .slice(0, 120)
+        .map((item) => {
+          const g = item.gem;
+          const isSup = item.isSupport;
+          const name = stripRawColorSuffix(i18n.formatName(g, lang));
+          const brCls = getBranchPillClass(item.branchInfo);
+          const desc = isSup
+            ? lang === "en"
+              ? g.descEn || g.descEs || ""
+              : g.descEs || g.descEn || ""
+            : `${(g.tags || []).join(" · ")}${g.spiritCost ? ` · ${g.spiritCost} Esp` : ""}`;
+          const compatBadge =
+            isSup && compatTags
+              ? item.compat && item.compat.ok
+                ? `<span class="badge-chip ok" style="font-size:10px">✓ Compat</span>`
+                : `<span class="badge-chip err" style="font-size:10px">⚠ Incompat</span>`
+              : "";
+          const actionHint = isSup
+            ? gemExplorerTarget && typeof gemExplorerTarget.gidx === "number"
+              ? `Añadir a Grupo #${gemExplorerTarget.gidx + 1}`
+              : `Añadir al grupo activo`
+            : gemExplorerTarget && gemExplorerTarget.sidx === null
+            ? `Asignar a Grupo #${gemExplorerTarget.gidx + 1}`
+            : `Añadir nueva habilidad`;
+          return `
+            <button type="button" class="gem-explorer-item${isSup && compatTags && item.compat && !item.compat.ok ? " incompatible" : ""}" data-gem-id="${esc(g.id)}" data-is-support="${isSup ? "1" : "0"}" title="${esc(actionHint)}">
+              <div class="gem-explorer-item-head">
+                <span class="${esc(item.orbClass)}" title="${esc(item.attrLabel)}"></span>
+                <span class="gem-explorer-item-title">${esc(name)}</span>
+                ${compatBadge}
+              </div>
+              <div class="gem-meta-strip">
+                <span class="branch-pill${brCls ? ` ${brCls}` : ""}">${esc(item.branchInfo.label)}</span>
+                <span class="muted-desc" style="font-size:10.5px">${isSup ? "Asistencia" : g.spiritCost ? `Espíritu (${g.spiritCost})` : "Activa"}</span>
+              </div>
+              ${desc ? `<div class="gem-explorer-item-desc">${esc(desc)}</div>` : ""}
+            </button>`;
+        })
+        .join("");
+
+      resultsEl.querySelectorAll(".gem-explorer-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (session.viewOnly) {
+            showToast("🔒 Modo Solo Lectura activo — activa edición para añadir gemas.");
+            return;
+          }
+          const gemId = btn.dataset.gemId;
+          const isSup = btn.dataset.isSupport === "1";
+          if (!isSup) {
+            if (gemExplorerTarget && typeof gemExplorerTarget.gidx === "number" && gemExplorerTarget.sidx === null && stage.gems.groups[gemExplorerTarget.gidx]) {
+              stage.gems.groups[gemExplorerTarget.gidx].skillId = gemId;
+              showToast("Gema de habilidad actualizada.");
+            } else {
+              buildApi.addSkillGroup(stage, { skillId: gemId, lvl: 20, qual: 20, sockets: 4, set: "both", supports: [] });
+              showToast("Gema añadida a la build.");
+            }
+          } else {
+            const targetIdx =
+              gemExplorerTarget && typeof gemExplorerTarget.gidx === "number"
+                ? gemExplorerTarget.gidx
+                : stage.gems.mainSkillIdx || 0;
+            const grp = stage.gems.groups[targetIdx];
+            if (!grp) {
+              showToast("Primero añade una gema de habilidad activa.");
+              return;
+            }
+            if (!Array.isArray(grp.supports)) grp.supports = [];
+            if (gemExplorerTarget && typeof gemExplorerTarget.sidx === "number" && gemExplorerTarget.sidx >= 0) {
+              while (grp.supports.length <= gemExplorerTarget.sidx) grp.supports.push({ id: "", enabled: true });
+              grp.supports[gemExplorerTarget.sidx].id = gemId;
+              grp.supports[gemExplorerTarget.sidx].enabled = true;
+            } else {
+              grp.supports.push({ id: gemId, enabled: true });
+            }
+            showToast("Gema de asistencia añadida.");
+          }
+          refreshAllViews();
+        });
+      });
+    }
+
     function renderGemsView(ev) {
       const root = document.getElementById("gemsViewRoot");
       if (!root || !ev) return;
@@ -413,7 +1056,7 @@
         catalog.skillGems
           .map(
             (s) =>
-              `<option value="${esc(s.id)}"${s.id === selectedId ? " selected" : ""}>${esc(i18n.formatName(s, lang))}${s.spiritCost ? ` [${s.spiritCost} Esp]` : ""}</option>`
+              `<option value="${esc(s.id)}"${s.id === selectedId ? " selected" : ""}>${esc(formatGemOpt(s, { isSupport: false }))}</option>`
           )
           .join("");
 
@@ -428,12 +1071,115 @@
           sorted
             .map((sp) => {
               const ok = gemEngine.isSupportCompatible(skillTags, sp).ok;
-              const colLabel = String(sp.color || "green").toUpperCase();
-              return `<option value="${esc(sp.id)}"${sp.id === selectedId ? " selected" : ""}>${ok ? "✓ " : "⚠ "}${esc(i18n.formatName(sp, lang))} (${colLabel})</option>`;
+              return `<option value="${esc(sp.id)}"${sp.id === selectedId ? " selected" : ""}>${esc(formatGemOpt(sp, { isSupport: true, compatOk: ok }))}</option>`;
             })
             .join("")
         );
       };
+
+      // Explorer dynamic options
+      const filterOpts = gemFilter
+        ? gemFilter.getAvailableFilterOptions(catalog, lang)
+        : { branches: [], tags: [], weapons: [], damageTypes: [] };
+      const targetGroupLabel = (() => {
+        if (!gemExplorerTarget || !stage.gems.groups[gemExplorerTarget.gidx]) return null;
+        const g = stage.gems.groups[gemExplorerTarget.gidx];
+        const sk = catalog.getSkill(g.skillId);
+        const skName = sk ? stripRawColorSuffix(i18n.formatName(sk, lang)) : `Grupo #${gemExplorerTarget.gidx + 1}`;
+        if (gemExplorerTarget.sidx === null) return `Reemplazando habilidad de: ${skName}`;
+        if (gemExplorerTarget.sidx >= 0) return `Eligiendo asistencia #${gemExplorerTarget.sidx + 1} para: ${skName}`;
+        return `Añadiendo asistencia a: ${skName}`;
+      })();
+
+      const explorerHtml = `
+        <div class="panel-card gem-explorer-panel" id="gemExplorerPanel">
+          <div class="card-head-row">
+            <div>
+              <h3 style="margin:0;color:var(--gold-bright)">🔍 Buscador y Filtrado Avanzado de Gemas (Menú de Tallado PoE 2)</h3>
+              <p class="muted-desc" style="font-size:11.5px">Filtra por categoría, color/híbrido, rama de origen, daño, arma, etiqueta y búsqueda difusa ES/EN.</p>
+            </div>
+            <div class="btn-row">
+              <span id="gemExplorerCount" class="badge-chip gold">0 resultado(s)</span>
+              <button type="button" id="gemExplorerToggleBtn" class="stage-action-btn">${gemExplorerOpen ? "▲ Ocultar" : "▼ Expandir Explorador"}</button>
+            </div>
+          </div>
+          ${
+            gemExplorerOpen
+              ? `
+                ${
+                  targetGroupLabel
+                    ? `<div class="gem-explorer-target-bar">
+                        <span>🎯 ${esc(targetGroupLabel)}</span>
+                        <button type="button" id="gemExplorerClearTargetBtn" class="stage-action-btn">Quitar objetivo</button>
+                      </div>`
+                    : ""
+                }
+                <div class="gem-explorer-filters">
+                  <label class="field-label"><span>Categoría</span>
+                    <select id="geCatSel" class="mini-select">
+                      <option value="all"${gemExplorerFilters.category === "all" ? " selected" : ""}>Todas</option>
+                      <option value="active"${gemExplorerFilters.category === "active" ? " selected" : ""}>Habilidad Activa</option>
+                      <option value="spirit"${gemExplorerFilters.category === "spirit" ? " selected" : ""}>Espíritu</option>
+                      <option value="support"${gemExplorerFilters.category === "support" ? " selected" : ""}>Asistencia</option>
+                    </select>
+                  </label>
+                  <label class="field-label"><span>Color / Atributo</span>
+                    <select id="geColorSel" class="mini-select">
+                      <option value="all"${gemExplorerFilters.color === "all" ? " selected" : ""}>Todos</option>
+                      <option value="red"${gemExplorerFilters.color === "red" ? " selected" : ""}>Rojo · Fuerza</option>
+                      <option value="green"${gemExplorerFilters.color === "green" ? " selected" : ""}>Verde · Destreza</option>
+                      <option value="blue"${gemExplorerFilters.color === "blue" ? " selected" : ""}>Azul · Inteligencia</option>
+                      <option value="hybrid"${gemExplorerFilters.color === "hybrid" ? " selected" : ""}>Híbridas (2 colores)</option>
+                    </select>
+                  </label>
+                  <label class="field-label"><span>Rama de Origen</span>
+                    <select id="geBranchSel" class="mini-select">
+                      <option value="all">Todas las ramas</option>
+                      ${filterOpts.branches
+                        .map((b) => `<option value="${esc(b.id)}"${gemExplorerFilters.branch === b.id ? " selected" : ""}>${esc(b.label)}</option>`)
+                        .join("")}
+                    </select>
+                  </label>
+                  <label class="field-label"><span>Tipo de Daño</span>
+                    <select id="geDmgSel" class="mini-select">
+                      <option value="all">Todos</option>
+                      ${filterOpts.damageTypes
+                        .map((d) => `<option value="${esc(d.id)}"${gemExplorerFilters.damageType === d.id ? " selected" : ""}>${esc(d.label)}</option>`)
+                        .join("")}
+                    </select>
+                  </label>
+                  <label class="field-label"><span>Familia de Arma</span>
+                    <select id="geWeaponSel" class="mini-select">
+                      <option value="all">Todas</option>
+                      <option value="none"${gemExplorerFilters.weapon === "none" ? " selected" : ""}>Sin requisito de arma</option>
+                      ${filterOpts.weapons
+                        .map((w) => `<option value="${esc(w.id)}"${gemExplorerFilters.weapon === w.id ? " selected" : ""}>${esc(w.label)}</option>`)
+                        .join("")}
+                    </select>
+                  </label>
+                  <label class="field-label"><span>Etiqueta</span>
+                    <select id="geTagSel" class="mini-select">
+                      <option value="all">Todas</option>
+                      ${filterOpts.tags
+                        .map((t) => `<option value="${esc(t)}"${gemExplorerFilters.tag === t ? " selected" : ""}>${esc(t)}</option>`)
+                        .join("")}
+                    </select>
+                  </label>
+                </div>
+                <div class="gem-explorer-search-row">
+                  <input id="gemExplorerQueryInp" type="text" value="${esc(gemExplorerFilters.query)}" placeholder="Buscar por nombre ES/EN, etiqueta o efecto (ej. poison, veneno, rayo, herald)..." autocomplete="off" />
+                  <label class="inline-check">
+                    <input id="geCompatChk" type="checkbox"${gemExplorerFilters.onlyCompatible ? " checked" : ""} />
+                    <span>Solo compatibles con grupo activo</span>
+                  </label>
+                  <button type="button" id="geResetBtn" class="stage-action-btn">Limpiar filtros</button>
+                </div>
+                <div id="gemExplorerResults" class="gem-explorer-results"></div>
+              `
+              : ""
+          }
+        </div>
+      `;
 
       const cardsHtml = calc.gemEval.groups
         .map((gEval, idx) => {
@@ -450,21 +1196,23 @@
           for (let sIdx = 0; sIdx < rowCount; sIdx++) {
             const supRef = (grp.supports && grp.supports[sIdx]) || { id: "", enabled: true };
             const sEv = gEval.supportsEval[sIdx];
+            const supDef = sEv ? sEv.supDef : null;
             const supIssues = val.bySupport.get(`${grp.uid}:${sIdx}`) || [];
-            const color = (sEv && sEv.supDef && sEv.supDef.color) || "green";
             const optsHtml = supRef.id
               ? baseSupportOpts.replace(`value="${esc(supRef.id)}"`, `value="${esc(supRef.id)}" selected`)
               : baseSupportOpts;
             supRows.push(`
               <div class="support-row">
-                <span class="orb orb-${color}"></span>
+                ${renderGemOrb(supDef, true)}
                 <input type="checkbox" class="sup-enable-chk" data-gidx="${idx}" data-sidx="${sIdx}" ${supRef.enabled !== false ? "checked" : ""} title="Activar/Desactivar soporte" />
-                <select class="mini-select sup-select" data-gidx="${idx}" data-sidx="${sIdx}" style="flex:1">
+                <select class="mini-select sup-select" data-gidx="${idx}" data-sidx="${sIdx}" style="flex:1;min-width:160px">
                   ${optsHtml}
                 </select>
+                <button type="button" class="gem-search-trigger-btn sup-search-btn" data-gidx="${idx}" data-sidx="${sIdx}" title="Buscar asistencia con el explorador avanzado">🔍</button>
+                ${supDef ? renderBranchPill(supDef, true) : ""}
                 ${renderRedDot(supIssues)}
-                <span class="muted-desc" style="font-size:11px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${sEv && sEv.supDef ? esc(lang === "en" ? sEv.supDef.descEn : sEv.supDef.descEs) : ""}</span>
-                <button class="icon-btn sup-del-btn" data-gidx="${idx}" data-sidx="${sIdx}" title="Quitar soporte">✕</button>
+                <span class="muted-desc support-desc-text">${supDef ? esc(lang === "en" ? supDef.descEn : supDef.descEs) : ""}</span>
+                <button type="button" class="icon-btn sup-del-btn" data-gidx="${idx}" data-sidx="${sIdx}" title="Quitar soporte">✕</button>
               </div>
             `);
           }
@@ -472,22 +1220,31 @@
           return `
             <div class="gem-card${isMain ? " main-skill" : ""}">
               <div class="gem-card-head">
-                <div style="display:flex;align-items:center;gap:6px;flex:1">
+                <div style="display:flex;align-items:center;gap:6px;flex:1;min-width:210px">
+                  ${renderGemOrb(sk, false)}
                   <input type="checkbox" class="gem-enable-chk" data-gidx="${idx}" ${grp.enabled !== false ? "checked" : ""} />
-                  <select class="mini-select gem-skill-select" data-gidx="${idx}" style="flex:1;font-weight:700">
+                  <select class="mini-select gem-skill-select" data-gidx="${idx}" style="flex:1;min-width:150px;font-weight:700">
                     ${skillOptsHtml(grp.skillId)}
                   </select>
+                  <button type="button" class="gem-search-trigger-btn gem-skill-search-btn" data-gidx="${idx}" title="Buscar gema de habilidad con el explorador avanzado">🔍</button>
                   ${renderRedDot(grpIssues, true)}
                 </div>
                 <div class="btn-row">
-                  <button class="stage-action-btn${isMain ? " active" : ""} gem-main-btn" data-gidx="${idx}" title="Marcar como Habilidad Principal de DPS">★ Principal</button>
-                  <button class="icon-btn gem-del-btn" data-gidx="${idx}" title="Eliminar gema">🗑️</button>
+                  <button type="button" class="stage-action-btn${isMain ? " active" : ""} gem-main-btn" data-gidx="${idx}" title="Marcar como Habilidad Principal de DPS">★ Principal</button>
+                  <button type="button" class="icon-btn gem-del-btn" data-gidx="${idx}" title="Eliminar gema">🗑️</button>
                 </div>
+              </div>
+
+              <div class="gem-meta-strip">
+                ${sk ? renderBranchPill(sk, false) : ""}
+                ${sk && gemFilter && gemFilter.isHybridGem(sk) ? `<span class="badge-chip gold" style="font-size:10px">${esc(gemFilter.getGemAttrLabel(sk, lang))}</span>` : ""}
+                ${gEval.bonusLvl ? `<span class="badge-chip gold">+${gEval.bonusLvl} Equipo → Nvl ${gEval.effectiveLevel}</span>` : ""}
+                ${gEval.spiritCost ? `<span class="badge-chip">${gEval.spiritCost} Espíritu</span>` : ""}
+                ${dpsEntry.totalDps ? `<span class="badge-chip gold">${dpsEntry.totalDps.toLocaleString()} DPS</span>` : ""}
               </div>
 
               <div class="gem-controls-row">
                 <label class="muted-desc">Nvl <input type="number" class="mini-input mini-input-num gem-lvl-inp" data-gidx="${idx}" min="1" max="30" value="${grp.lvl || 20}" /></label>
-                ${gEval.bonusLvl ? `<span class="badge-chip gold">+${gEval.bonusLvl} Equipo → Nvl ${gEval.effectiveLevel}</span>` : ""}
                 <label class="muted-desc">Cal % <input type="number" class="mini-input mini-input-num gem-qual-inp" data-gidx="${idx}" min="0" max="23" value="${grp.qual || 0}" /></label>
                 <label class="muted-desc">Huecos <select class="mini-select gem-sock-sel" data-gidx="${idx}">${[2, 3, 4, 5].map((n) => `<option value="${n}"${(grp.sockets || 3) === n ? " selected" : ""}>${n}</option>`).join("")}</select></label>
                 <label class="muted-desc">Set <select class="mini-select gem-set-sel" data-gidx="${idx}">
@@ -495,8 +1252,6 @@
                   <option value="set1"${grp.set === "set1" ? " selected" : ""}>Set I</option>
                   <option value="set2"${grp.set === "set2" ? " selected" : ""}>Set II</option>
                 </select></label>
-                ${gEval.spiritCost ? `<span class="badge-chip">${gEval.spiritCost} Espíritu</span>` : ""}
-                ${dpsEntry.totalDps ? `<span class="badge-chip gold">${dpsEntry.totalDps.toLocaleString()} DPS</span>` : ""}
               </div>
 
               <div class="muted-desc" style="font-size:11px">
@@ -506,7 +1261,7 @@
 
               <div class="supports-list">${supRows.join("")}</div>
               <div>
-                <button class="stage-action-btn sup-add-btn" data-gidx="${idx}">+ Hueco de Asistencia</button>
+                <button type="button" class="stage-action-btn sup-add-btn" data-gidx="${idx}">+ Hueco de Asistencia</button>
               </div>
             </div>
           `;
@@ -527,7 +1282,7 @@
               <h2>💎 Constructor de Gemas de Habilidad, Espíritu y Asistencia (PoE 2)</h2>
               <p class="muted-desc">Ranuras de gema: ${calc.gemEval.activeGemSlotsUsed} / ${calc.gemEval.maxGemSlots} · Requisitos acumulados de Asistencias: +${calc.gemEval.supportReqStr} STR / +${calc.gemEval.supportReqDex} DEX / +${calc.gemEval.supportReqInt} INT</p>
             </div>
-            <button id="addSkillGemBtn" class="btn-primary">+ Añadir Gema Activa / Espíritu</button>
+            <button type="button" id="addSkillGemBtn" class="btn-primary">+ Añadir Gema Activa / Espíritu</button>
           </div>
           <div class="spirit-bar-wrap">
             <div class="kpi-box">
@@ -540,10 +1295,105 @@
             </div>
           </div>
         </div>
+        ${explorerHtml}
         ${grantedHtml}
         <div class="gems-grid">${cardsHtml || `<div class="panel-card"><p class="muted-desc">Pulsa "+ Añadir Gema Activa / Espíritu" para empezar a configurar tus enlaces.</p></div>`}</div>
       `;
 
+      // Wire Gem Explorer (always interactive even in Read-Only mode for browsing/searching)
+      const toggleExpBtn = document.getElementById("gemExplorerToggleBtn");
+      if (toggleExpBtn) {
+        toggleExpBtn.addEventListener("click", () => {
+          gemExplorerOpen = !gemExplorerOpen;
+          renderGemsView(evaluateCurrent());
+        });
+      }
+      if (gemExplorerOpen) {
+        renderGemExplorerResults(stage);
+        const clearTgtBtn = document.getElementById("gemExplorerClearTargetBtn");
+        if (clearTgtBtn) {
+          clearTgtBtn.addEventListener("click", () => {
+            gemExplorerTarget = null;
+            renderGemsView(evaluateCurrent());
+          });
+        }
+        const bindSel = (id, key) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.addEventListener("change", () => {
+            gemExplorerFilters[key] = el.value;
+            renderGemExplorerResults(stage);
+          });
+        };
+        bindSel("geCatSel", "category");
+        bindSel("geColorSel", "color");
+        bindSel("geBranchSel", "branch");
+        bindSel("geDmgSel", "damageType");
+        bindSel("geWeaponSel", "weapon");
+        bindSel("geTagSel", "tag");
+
+        const compatChk = document.getElementById("geCompatChk");
+        if (compatChk) {
+          compatChk.addEventListener("change", () => {
+            gemExplorerFilters.onlyCompatible = compatChk.checked;
+            renderGemExplorerResults(stage);
+          });
+        }
+        const queryInp = document.getElementById("gemExplorerQueryInp");
+        if (queryInp) {
+          queryInp.addEventListener("input", () => {
+            gemExplorerFilters.query = queryInp.value;
+            renderGemExplorerResults(stage);
+          });
+        }
+        const resetBtn = document.getElementById("geResetBtn");
+        if (resetBtn) {
+          resetBtn.addEventListener("click", () => {
+            Object.assign(gemExplorerFilters, {
+              category: "all",
+              color: "all",
+              branch: "all",
+              damageType: "all",
+              weapon: "all",
+              tag: "all",
+              onlyCompatible: false,
+              query: "",
+            });
+            renderGemsView(evaluateCurrent());
+          });
+        }
+      }
+
+      // Wire compact 🔍 buttons next to every skill and support selector
+      root.querySelectorAll(".gem-skill-search-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          gemExplorerOpen = true;
+          gemExplorerTarget = { gidx: Number(btn.dataset.gidx), sidx: null };
+          gemExplorerFilters.category = "all";
+          renderGemsView(evaluateCurrent());
+          const q = document.getElementById("gemExplorerQueryInp");
+          if (q) {
+            q.focus();
+            q.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+        })
+      );
+      root.querySelectorAll(".sup-search-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          gemExplorerOpen = true;
+          gemExplorerTarget = { gidx: Number(btn.dataset.gidx), sidx: Number(btn.dataset.sidx) };
+          gemExplorerFilters.category = "support";
+          gemExplorerFilters.onlyCompatible = true;
+          renderGemsView(evaluateCurrent());
+          const q = document.getElementById("gemExplorerQueryInp");
+          if (q) {
+            q.focus();
+            q.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+        })
+      );
+
+      syncReadOnlyControls();
       if (session.viewOnly) return;
 
       document.getElementById("addSkillGemBtn").addEventListener("click", () => {
@@ -633,8 +1483,91 @@
     }
 
     // =========================================================================
-    // TAB 3: ÍTEMS (MODO DUAL: PRIORIDADES #1..#N + ÍTEM ESPECÍFICO + JOYAS)
+    // TAB 3: ÍTEMS (MODO DUAL + FILTROS IN-PLACE + REQUISITOS + RUNAS + JOYAS SEPARADAS)
     // =========================================================================
+    const WEAPON_OFFHAND_SLOTS = new Set(["weapon1_main", "weapon2_main", "weapon1_off", "weapon2_off"]);
+    const ITEM_CATEGORY_LABELS_ES = {
+      dagger: "Daga",
+      claw: "Garra",
+      sword_1h: "Espada 1M",
+      sword_2h: "Espada 2M",
+      axe_1h: "Hacha 1M",
+      axe_2h: "Hacha 2M",
+      mace_1h: "Maza 1M",
+      mace_2h: "Maza 2M",
+      spear: "Lanza",
+      flail: "Mangual",
+      quarterstaff: "Bastón Marcial",
+      bow: "Arco",
+      crossbow: "Ballesta",
+      talisman: "Talismán",
+      wand: "Vara",
+      staff: "Bastón",
+      sceptre: "Cetro",
+      shield: "Escudo",
+      buckler: "Broquel",
+      focus: "Foco",
+      quiver: "Carcaj",
+    };
+
+    function getFilteredSpecOptions(items, query, typeFilter) {
+      return items.filter((item) => {
+        if (typeFilter && typeFilter !== "all" && item.category !== typeFilter) return false;
+        if (query) {
+          if (i18n.fuzzyScoreEntry) {
+            return i18n.fuzzyScoreEntry(item, query) > 0;
+          }
+          const qn = i18n.normalizeSearch(query);
+          return i18n.normalizeSearch(`${item.nameEn} ${item.nameEs} ${item.category}`).includes(qn);
+        }
+        return true;
+      });
+    }
+
+    function updateSpecItemSelectInPlace(spec, legalBases, legalUniques, lang) {
+      const baseSel = document.getElementById("specBaseSel");
+      const uniqSel = document.getElementById("specUniqueSel");
+      const noteEl = document.getElementById("specFilterCountNote");
+
+      if (spec.rarity === "unique" && uniqSel) {
+        const filtered = getFilteredSpecOptions(legalUniques, specItemSearch, specItemTypeFilter);
+        const currentVal = spec.uniqueId || "";
+        uniqSel.innerHTML =
+          `<option value="">— Elegir Único (${filtered.length}) —</option>` +
+          filtered
+            .map(
+              (u) =>
+                `<option value="${esc(u.id)}"${currentVal === u.id ? " selected" : ""}>${esc(catalog.formatItemOptionLabel(u, lang))}</option>`
+            )
+            .join("");
+        if (noteEl) {
+          noteEl.textContent =
+            filtered.length === 0
+              ? legalUniques.length > 0
+                ? `⚠ Ningún único coincide con el filtro actual (${legalUniques.length} disponibles sin filtro).`
+                : `⚠ No hay ítems únicos registrados para esta ranura.`
+              : `Mostrando ${filtered.length} / ${legalUniques.length} únicos ordenados por Nivel`;
+        }
+      } else if (baseSel) {
+        const filtered = getFilteredSpecOptions(legalBases, specItemSearch, specItemTypeFilter);
+        const currentVal = spec.baseId || "";
+        baseSel.innerHTML =
+          `<option value="">— Elegir Base (${filtered.length}) —</option>` +
+          filtered
+            .map(
+              (b) =>
+                `<option value="${esc(b.id)}"${currentVal === b.id ? " selected" : ""}>${esc(catalog.formatItemOptionLabel(b, lang))}</option>`
+            )
+            .join("");
+        if (noteEl) {
+          noteEl.textContent =
+            filtered.length === 0
+              ? `⚠ Ninguna base coincide con el filtro actual (${legalBases.length} disponibles sin filtro).`
+              : `Mostrando ${filtered.length} / ${legalBases.length} bases ordenadas por Nivel`;
+        }
+      }
+    }
+
     function renderItemsView(ev) {
       const root = document.getElementById("itemsViewRoot");
       if (!root || !ev) return;
@@ -664,7 +1597,7 @@
                 ? `#1 ${sData.priorities[0].label || sData.priorities[0].statId}`
                 : "Vacío";
               return `
-                <button class="slot-btn${selectedSlotId === m.id ? " active" : ""}" data-slot="${m.id}">
+                <button type="button" class="slot-btn${selectedSlotId === m.id ? " active" : ""}" data-slot="${m.id}">
                   <div>
                     <div style="font-weight:700;font-size:12.5px">${lang === "en" ? m.labelEn : m.labelEs}</div>
                     <div class="slot-btn-sub">${esc(sub)}</div>
@@ -690,20 +1623,24 @@
       const legalSuffixes = catalog.getLegalAffixes(res ? res.category : null, "suffix");
       const allAffixesForPrio = catalog.affixes;
 
+      const isWeaponOrOffhand = WEAPON_OFFHAND_SLOTS.has(selectedSlotId);
+      const typePool = spec.rarity === "unique" ? legalUniques : legalBases;
+      const availableCategories = Array.from(new Set(typePool.map((x) => x.category).filter(Boolean))).sort();
+
       const prioRowsHtml = (slotData.priorities || [])
         .map(
           (p, idx) => `
           <div class="prio-row">
             <span class="prio-rank">#${idx + 1}</span>
-            <select class="mini-select prio-stat-sel" data-pidx="${idx}" style="flex:1">
+            <select class="mini-select prio-stat-sel" data-pidx="${idx}" style="flex:1;min-width:140px">
               <option value="">— Stat personalizado —</option>
               ${allAffixesForPrio.map((a) => `<option value="${esc(a.id)}"${a.id === p.statId ? " selected" : ""}>${esc(i18n.formatName(a, lang))}</option>`).join("")}
             </select>
             <input type="text" class="mini-input prio-label-inp" data-pidx="${idx}" value="${esc(p.label || "")}" placeholder="Etiqueta..." style="width:140px" />
             <input type="number" class="mini-input mini-input-num prio-val-inp" data-pidx="${idx}" value="${p.estVal !== null && p.estVal !== undefined ? p.estVal : ""}" placeholder="Est." title="Valor numérico estimado (se suma si no hay ítem específico)" />
-            <button class="stage-action-btn prio-up-btn" data-pidx="${idx}" title="Subir prioridad">↑</button>
-            <button class="stage-action-btn prio-dn-btn" data-pidx="${idx}" title="Bajar prioridad">↓</button>
-            <button class="icon-btn prio-del-btn" data-pidx="${idx}">✕</button>
+            <button type="button" class="stage-action-btn prio-up-btn" data-pidx="${idx}" title="Subir prioridad">↑</button>
+            <button type="button" class="stage-action-btn prio-dn-btn" data-pidx="${idx}" title="Bajar prioridad">↓</button>
+            <button type="button" class="icon-btn prio-del-btn" data-pidx="${idx}">✕</button>
           </div>`
         )
         .join("");
@@ -714,12 +1651,12 @@
             const valStr = Array.isArray(m.val) ? `${m.val[0]}-${m.val[1]}` : m.val ?? "";
             return `
               <div class="affix-row">
-                <select class="mini-select spec-affix-sel" data-kind="${kind}" data-aidx="${idx}" style="flex:1">
+                <select class="mini-select spec-affix-sel" data-kind="${kind}" data-aidx="${idx}" style="flex:1;min-width:140px">
                   <option value="">— Seleccionar ${kind === "prefixes" ? "Prefijo" : "Sufijo"} —</option>
                   ${pool.map((a) => `<option value="${esc(a.id)}"${a.id === m.statId ? " selected" : ""}>${esc(i18n.formatName(a, lang))}</option>`).join("")}
                 </select>
                 <input type="text" class="mini-input spec-affix-val" data-kind="${kind}" data-aidx="${idx}" value="${esc(valStr)}" placeholder="Valor o min-max" style="width:92px;text-align:center" />
-                <button class="icon-btn spec-affix-del" data-kind="${kind}" data-aidx="${idx}">✕</button>
+                <button type="button" class="icon-btn spec-affix-del" data-kind="${kind}" data-aidx="${idx}">✕</button>
               </div>`;
           })
           .join("");
@@ -740,44 +1677,37 @@
             </div>`
           : "";
 
-      // Tree Jewels section
-      const jewelsHtml = `
-        <div class="panel-card">
+      // Runes filtered by weapon vs armour/shield
+      const validRunes = res && res.maxRuneSockets > 0 ? catalog.getRunesForSlot(selectedSlotId, res.baseDef) : [];
+      const isWeaponRuneSlot = Boolean(res && res.baseDef && res.baseDef.slotGroup === "weapon");
+
+      // Standalone Tree Jewels section (OUTSIDE .items-layout)
+      const jewelsData = buildJewelsManagerHtml(stage, calc, lang, { compact: false });
+      const standaloneJewelsHtml = `
+        <section id="standaloneTreeJewelsSection" class="panel-card standalone-jewels-section">
           <div class="card-head-row">
             <div>
-              <h3>💠 Joyas del Árbol (${(stage.items.jewels || []).length} configuradas / ${calc.treeAgg.jewelSockets.length} huecos asignados en el Árbol)</h3>
+              <h3>🌳 Joyas del Árbol de Habilidades Pasivas (Independientes del Equipamiento — ${jewelsData.jewelsCount} configuradas / ${jewelsData.socketsCount} huecos asignados)</h3>
+              <p class="muted-desc">Las joyas se engarzan en los huecos del Árbol Pasivo y son completamente independientes de las ranuras de equipo.</p>
             </div>
-            <button id="addJewelBtn" class="btn-secondary">+ Añadir Joya</button>
+            <div class="btn-row">
+              <button type="button" id="jumpToTreeJewelsBtn" class="btn-secondary">🌳 Ver Huecos en el Árbol</button>
+              <button type="button" class="btn-primary add-jewel-btn">+ Añadir Joya</button>
+            </div>
           </div>
-          <div class="grid-2">
-            ${(stage.items.jewels || [])
-              .map(
-                (j, jIdx) => `
-              <div class="kpi-box">
-                <div class="card-head-row">
-                  <strong>Joya #${jIdx + 1} (${esc(j.baseId || "emerald_jewel")})</strong>
-                  <button class="icon-btn del-jewel-btn" data-jidx="${jIdx}">✕</button>
-                </div>
-                ${(j.mods || [])
-                  .map(
-                    (jm, mIdx) => `
-                  <div class="affix-row" style="margin-top:5px">
-                    <select class="mini-select jmod-sel" data-jidx="${jIdx}" data-midx="${mIdx}" style="flex:1">
-                      ${catalog.affixes
-                        .filter((a) => a.kind === "jewel")
-                        .map((a) => `<option value="${esc(a.id)}"${a.id === jm.statId ? " selected" : ""}>${esc(i18n.formatName(a, lang))}</option>`)
-                        .join("")}
-                    </select>
-                    <input type="number" class="mini-input mini-input-num jmod-val" data-jidx="${jIdx}" data-midx="${mIdx}" value="${jm.val ?? 6}" />
-                  </div>`
-                  )
-                  .join("")}
-                <button class="stage-action-btn add-jmod-btn" data-jidx="${jIdx}">+ Modificador de Joya</button>
-              </div>`
-              )
-              .join("")}
-          </div>
-        </div>`;
+          ${
+            jewelsData.socketsCount > 0
+              ? `<div class="kpi-box" style="border-color:rgba(74,168,152,0.4)">
+                  <div class="kpi-label" style="color:#8bf5e2;margin-bottom:6px">Huecos de Joya Asignados en el Árbol (${jewelsData.socketsCount})</div>
+                  ${jewelsData.socketsHtml}
+                </div>`
+              : `<div class="muted-desc" style="font-size:11.5px">Sin huecos de joya asignados actualmente en el Árbol Pasivo.</div>`
+          }
+          ${jewelsData.jewelsHtml}
+        </section>
+      `;
+
+      const rarityMaxAffix = spec.rarity === "magic" ? 1 : 3;
 
       root.innerHTML = `
         <div class="items-layout">
@@ -786,11 +1716,11 @@
             ${leftSlotsHtml}
           </div>
 
-          <div style="display:flex;flex-direction:column;gap:14px">
+          <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
             <div class="panel-card">
               <div class="card-head-row">
                 <div style="display:flex;align-items:center;gap:8px">
-                  <h2>${lang === "en" ? slotMeta.labelEn : slotMeta.labelEs}</h2>
+                  <h2 style="margin:0">${lang === "en" ? slotMeta.labelEn : slotMeta.labelEs}</h2>
                   ${renderRedDot(slotIssues, true)}
                 </div>
                 <span class="muted-desc">Modo Dual: combina prioridades ordenadas (#1 → #N) e ítem específico sin bloqueos.</span>
@@ -798,10 +1728,10 @@
 
               <div class="item-editor-split">
                 <!-- PANEL A: PRIORIDAD DE ESTADÍSTICAS -->
-                <div class="kpi-box" style="display:flex;flex-direction:column;gap:8px">
+                <div class="kpi-box" style="display:flex;flex-direction:column;gap:8px;min-width:0">
                   <div class="card-head-row">
                     <strong>📊 Ranking de Prioridades (#1 Más Importante)</strong>
-                    <button id="addPrioBtn" class="stage-action-btn">+ Añadir Stat</button>
+                    <button type="button" id="addPrioBtn" class="stage-action-btn">+ Añadir Stat</button>
                   </div>
                   <div style="display:flex;flex-direction:column;gap:5px">
                     ${prioRowsHtml || `<div class="muted-desc">Sin prioridades configuradas aún.</div>`}
@@ -809,10 +1739,10 @@
                 </div>
 
                 <!-- PANEL B: ÍTEM ESPECÍFICO -->
-                <div class="kpi-box" style="display:flex;flex-direction:column;gap:8px">
+                <div class="kpi-box" style="display:flex;flex-direction:column;gap:8px;min-width:0">
                   <div class="card-head-row">
                     <strong>⚔️ Ítem Específico (Base o Único)</strong>
-                    <button id="clearSpecItemBtn" class="stage-action-btn danger">Limpiar Ítem</button>
+                    <button type="button" id="clearSpecItemBtn" class="stage-action-btn danger">Limpiar Ítem</button>
                   </div>
 
                   <div class="gem-controls-row">
@@ -824,27 +1754,40 @@
                         <option value="unique"${spec.rarity === "unique" ? " selected" : ""}>Único</option>
                       </select>
                     </label>
+                  </div>
+
+                  <div class="items-toolbar-filters">
+                    <input id="specItemSearchInp" type="text" class="mini-input" value="${esc(specItemSearch)}" placeholder="🔍 Filtrar ${spec.rarity === "unique" ? "únicos" : "bases"} por nombre o tipo..." autocomplete="off" />
                     ${
-                      spec.rarity === "unique"
-                        ? `<label class="muted-desc" style="flex:1">Único
-                            <select id="specUniqueSel" class="mini-select" style="width:100%">
-                              <option value="">— Elegir Único —</option>
-                              ${legalUniques.map((u) => `<option value="${esc(u.id)}"${spec.uniqueId === u.id ? " selected" : ""}>${esc(i18n.formatName(u, lang))}</option>`).join("")}
-                            </select>
-                          </label>`
-                        : `<label class="muted-desc" style="flex:1">Base
-                            <select id="specBaseSel" class="mini-select" style="width:100%">
-                              <option value="">— Elegir Base —</option>
-                              ${legalBases.map((b) => `<option value="${esc(b.id)}"${spec.baseId === b.id ? " selected" : ""}>${esc(i18n.formatName(b, lang))} (Nvl ${b.reqLevel})</option>`).join("")}
-                            </select>
-                          </label>`
+                      isWeaponOrOffhand
+                        ? `<select id="specItemTypeFilter" class="mini-select" title="Filtrar por familia de arma/escudo">
+                            <option value="all">Todas las familias</option>
+                            ${availableCategories
+                              .map(
+                                (cat) =>
+                                  `<option value="${esc(cat)}"${specItemTypeFilter === cat ? " selected" : ""}>${esc(ITEM_CATEGORY_LABELS_ES[cat] || cat)}</option>`
+                              )
+                              .join("")}
+                          </select>`
+                        : ""
                     }
                   </div>
 
                   ${
+                    spec.rarity === "unique"
+                      ? `<label class="field-label"><span>Ítem Único (Req: Nivel | Fue | Des | Int)</span>
+                          <select id="specUniqueSel" class="mini-select" style="width:100%"></select>
+                        </label>`
+                      : `<label class="field-label"><span>Ítem Base (Req: Nivel | Fue | Des | Int)</span>
+                          <select id="specBaseSel" class="mini-select" style="width:100%"></select>
+                        </label>`
+                  }
+                  <div id="specFilterCountNote" class="muted-desc" style="font-size:10.5px"></div>
+
+                  ${
                     res
                       ? `<div class="muted-desc" style="font-size:11.5px;border-top:1px solid var(--border-dim);padding-top:6px">
-                          Requisitos Base: Nvl <strong>${res.reqLevel}</strong> · STR <strong>${res.reqStr}</strong> · DEX <strong>${res.reqDex}</strong> · INT <strong>${res.reqInt}</strong>
+                          Requisitos Base: <strong>${esc(catalog.formatItemRequirements(res, lang))}</strong>
                           ${res.weaponCalc ? `<br/>Arma: ${res.weaponCalc.physMin}–${res.weaponCalc.physMax} Fís · ${res.weaponCalc.aps} APS · ${res.weaponCalc.critChance}% Crit · <strong>${res.weaponCalc.totalDps} DPS Local</strong>` : ""}
                           ${res.armourCalc ? `<br/>Defensas: Arm ${res.armourCalc.armour} · Ev ${res.armourCalc.evasion} · ES ${res.armourCalc.es}${res.armourCalc.spirit ? ` · +${res.armourCalc.spirit} Esp` : ""}` : ""}
                         </div>`
@@ -852,30 +1795,43 @@
                   }
 
                   ${
-                    spec.rarity !== "unique"
-                      ? `<div>
-                          <div class="card-head-row" style="margin-bottom:4px"><span class="muted-desc">Prefijos (${(spec.prefixes || []).length}/${spec.rarity === "magic" ? 1 : 3})</span><button class="stage-action-btn add-affix-btn" data-kind="prefixes">+ Prefijo</button></div>
+                    spec.rarity === "unique"
+                      ? res && res.uniqueDef
+                        ? `<div class="muted-desc" style="font-size:11.5px;line-height:1.45">${(res.uniqueDef.mods || []).map((m) => esc(itemEngine.formatModText(m, catalog, lang))).join("<br/>")}</div>`
+                        : `<div class="muted-desc" style="font-size:11.5px">Selecciona un ítem único para ver sus propiedades fijas.</div>`
+                      : spec.rarity === "normal"
+                      ? `<div class="item-normal-note">Ítem Normal: sin prefijos ni sufijos.</div>`
+                      : `<div>
+                          <div class="card-head-row" style="margin-bottom:4px">
+                            <span class="muted-desc">Prefijos (${(spec.prefixes || []).length}/${rarityMaxAffix})</span>
+                            <button type="button" class="stage-action-btn add-affix-btn" data-kind="prefixes">+ Prefijo</button>
+                          </div>
                           ${renderAffixList("prefixes", spec.prefixes, legalPrefixes)}
-                          <div class="card-head-row" style="margin:6px 0 4px"><span class="muted-desc">Sufijos (${(spec.suffixes || []).length}/${spec.rarity === "magic" ? 1 : 3})</span><button class="stage-action-btn add-affix-btn" data-kind="suffixes">+ Sufijo</button></div>
+                          <div class="card-head-row" style="margin:6px 0 4px">
+                            <span class="muted-desc">Sufijos (${(spec.suffixes || []).length}/${rarityMaxAffix})</span>
+                            <button type="button" class="stage-action-btn add-affix-btn" data-kind="suffixes">+ Sufijo</button>
+                          </div>
                           ${renderAffixList("suffixes", spec.suffixes, legalSuffixes)}
                         </div>`
-                      : res && res.uniqueDef
-                      ? `<div class="muted-desc">${(res.uniqueDef.mods || []).map((m) => esc(itemEngine.formatModText(m, catalog, lang))).join("<br/>")}</div>`
-                      : ""
                   }
 
                   ${
                     res && res.maxRuneSockets > 0
                       ? `<div style="border-top:1px solid var(--border-dim);padding-top:6px">
-                          <div class="card-head-row"><span class="muted-desc">Runas / Núcleos (${(spec.runes || []).length}/${res.maxRuneSockets})</span><button id="addRuneBtn" class="stage-action-btn">+ Runa</button></div>
+                          <div class="card-head-row"><span class="muted-desc">Runas / Núcleos (${(spec.runes || []).length}/${res.maxRuneSockets})</span><button type="button" id="addRuneBtn" class="stage-action-btn">+ Runa</button></div>
                           ${(spec.runes || [])
                             .map(
                               (rid, rIdx) => `
                             <div class="affix-row" style="margin-top:4px">
-                              <select class="mini-select rune-sel" data-ridx="${rIdx}" style="flex:1">
-                                ${catalog.runes.map((r) => `<option value="${esc(r.id)}"${r.id === rid ? " selected" : ""}>${esc(i18n.formatName(r, lang))}</option>`).join("")}
+                              <select class="mini-select rune-sel" data-ridx="${rIdx}" style="flex:1;min-width:0">
+                                ${validRunes
+                                  .map(
+                                    (r) =>
+                                      `<option value="${esc(r.id)}"${r.id === rid ? " selected" : ""}>${esc(catalog.formatRuneOptionLabel(r, isWeaponRuneSlot, lang))}</option>`
+                                  )
+                                  .join("")}
                               </select>
-                              <button class="icon-btn rune-del-btn" data-ridx="${rIdx}">✕</button>
+                              <button type="button" class="icon-btn rune-del-btn" data-ridx="${rIdx}">✕</button>
                             </div>`
                             )
                             .join("")}
@@ -886,19 +1842,52 @@
                 </div>
               </div>
             </div>
-
-            ${jewelsHtml}
           </div>
         </div>
+
+        ${standaloneJewelsHtml}
       `;
 
+      // Populate base/unique select options cleanly (ascending reqLevel, full requirements)
+      updateSpecItemSelectInPlace(spec, legalBases, legalUniques, lang);
+
+      // Slot switching (always allowed even in read-only mode)
       root.querySelectorAll(".slot-btn").forEach((btn) =>
         btn.addEventListener("click", () => {
           selectedSlotId = btn.dataset.slot;
+          specItemSearch = "";
+          specItemTypeFilter = "all";
           renderItemsView(evaluateCurrent());
         })
       );
 
+      // Live search & weapon-family filter (in-place update, NEVER loses focus/caret!)
+      const searchInp = document.getElementById("specItemSearchInp");
+      if (searchInp) {
+        searchInp.addEventListener("input", () => {
+          specItemSearch = searchInp.value;
+          updateSpecItemSelectInPlace(spec, legalBases, legalUniques, lang);
+        });
+      }
+      const typeFilterSel = document.getElementById("specItemTypeFilter");
+      if (typeFilterSel) {
+        typeFilterSel.addEventListener("change", () => {
+          specItemTypeFilter = typeFilterSel.value;
+          updateSpecItemSelectInPlace(spec, legalBases, legalUniques, lang);
+        });
+      }
+
+      // Jump to tree jewels drawer button
+      const jumpBtn = document.getElementById("jumpToTreeJewelsBtn");
+      if (jumpBtn) {
+        jumpBtn.addEventListener("click", () => openTreeJewelsDrawer(null));
+      }
+
+      // Wire standalone Tree Jewels section
+      const standaloneJewelsEl = document.getElementById("standaloneTreeJewelsSection");
+      wireJewelsManagerEvents(standaloneJewelsEl, stage);
+
+      syncReadOnlyControls();
       if (session.viewOnly) return;
 
       document.getElementById("addPrioBtn").addEventListener("click", () => {
@@ -962,7 +1951,18 @@
       });
 
       document.getElementById("specRaritySel").addEventListener("change", (e) => {
-        spec.rarity = e.target.value;
+        const nextRarity = e.target.value;
+        const prevRarity = spec.rarity;
+        spec.rarity = nextRarity;
+        if (nextRarity === "unique" && prevRarity !== "unique") {
+          spec.baseId = null;
+          if (spec.uniqueId && !catalog.getUniqueItem(spec.uniqueId)) spec.uniqueId = null;
+        } else if (nextRarity !== "unique") {
+          spec.uniqueId = null;
+          if (prevRarity === "unique" && spec.baseId && !catalog.getBaseItem(spec.baseId)) {
+            spec.baseId = null;
+          }
+        }
         refreshAllViews();
       });
 
@@ -978,8 +1978,7 @@
       if (uniqSel) {
         uniqSel.addEventListener("change", () => {
           spec.uniqueId = uniqSel.value || null;
-          const u = catalog.getUniqueItem(spec.uniqueId);
-          if (u) spec.baseId = u.baseId;
+          spec.baseId = null;
           refreshAllViews();
         });
       }
@@ -989,6 +1988,7 @@
           const kind = btn.dataset.kind;
           const pool = kind === "prefixes" ? legalPrefixes : legalSuffixes;
           const first = pool[0] || catalog.affixes[0];
+          if (!Array.isArray(spec[kind])) spec[kind] = [];
           spec[kind].push({ statId: first ? first.id : "", val: first ? first.defaultVal : 10 });
           refreshAllViews();
         })
@@ -1025,7 +2025,9 @@
       const addRuneBtn = document.getElementById("addRuneBtn");
       if (addRuneBtn) {
         addRuneBtn.addEventListener("click", () => {
-          spec.runes.push("iron_rune");
+          if (!Array.isArray(spec.runes)) spec.runes = [];
+          const defRune = validRunes[0] ? validRunes[0].id : "iron_rune";
+          spec.runes.push(defRune);
           refreshAllViews();
         });
       }
@@ -1051,35 +2053,6 @@
           refreshAllViews();
         });
       }
-
-      document.getElementById("addJewelBtn").addEventListener("click", () => {
-        stage.items.jewels.push({ id: `j_${Date.now().toString(36)}`, baseId: "emerald_jewel", mods: [{ statId: "jewel_poison_faster", val: 6 }] });
-        refreshAllViews();
-      });
-      root.querySelectorAll(".del-jewel-btn").forEach((btn) =>
-        btn.addEventListener("click", () => {
-          stage.items.jewels.splice(Number(btn.dataset.jidx), 1);
-          refreshAllViews();
-        })
-      );
-      root.querySelectorAll(".add-jmod-btn").forEach((btn) =>
-        btn.addEventListener("click", () => {
-          stage.items.jewels[Number(btn.dataset.jidx)].mods.push({ statId: "jewel_poison_mag", val: 16 });
-          refreshAllViews();
-        })
-      );
-      root.querySelectorAll(".jmod-sel").forEach((sel) =>
-        sel.addEventListener("change", () => {
-          stage.items.jewels[Number(sel.dataset.jidx)].mods[Number(sel.dataset.midx)].statId = sel.value;
-          refreshAllViews();
-        })
-      );
-      root.querySelectorAll(".jmod-val").forEach((inp) =>
-        inp.addEventListener("change", () => {
-          stage.items.jewels[Number(inp.dataset.jidx)].mods[Number(inp.dataset.midx)].val = Number(inp.value) || 0;
-          refreshAllViews();
-        })
-      );
     }
 
     // =========================================================================
@@ -1163,14 +2136,24 @@
       const gemsListHtml = calc.gemEval.groups
         .map((g, idx) => {
           const dps = calc.skillsDps[idx] ? calc.skillsDps[idx].totalDps : 0;
-          const sups = g.enabledSupports.map((s) => i18n.formatName(s, lang)).join(" · ");
           const issues = val.byGemGroup.get(g.group.uid) || [];
+          const supsHtml = g.enabledSupports
+            .map(
+              (s) =>
+                `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:8px;margin-top:3px">${renderGemOrb(s, true)}<span>${esc(stripRawColorSuffix(i18n.formatName(s, lang)))}</span>${renderBranchPill(s, true)}</span>`
+            )
+            .join("");
           return `<div class="kpi-box">
             <div class="card-head-row">
-              <strong>${esc(i18n.formatName(g.skillDef || g.group.skillId, lang))} (Nvl ${g.effectiveLevel}) ${renderRedDot(issues)}</strong>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                ${renderGemOrb(g.skillDef, false)}
+                <strong>${esc(stripRawColorSuffix(i18n.formatName(g.skillDef || g.group.skillId, lang)))} (Nvl ${g.effectiveLevel})</strong>
+                ${g.skillDef ? renderBranchPill(g.skillDef, false) : ""}
+                ${renderRedDot(issues)}
+              </div>
               <span class="badge-chip gold">${dps ? `${dps.toLocaleString()} DPS` : g.spiritCost ? `${g.spiritCost} Esp` : "Buff"}</span>
             </div>
-            <div class="muted-desc" style="margin-top:4px">${esc(sups || "Sin gemas de asistencia")}</div>
+            <div class="muted-desc" style="margin-top:5px;display:flex;flex-wrap:wrap;gap:2px">${supsHtml || "Sin gemas de asistencia"}</div>
           </div>`;
         })
         .join("");
@@ -1196,13 +2179,13 @@
         <div class="panel-card">
           <div class="card-head-row">
             <div>
-              <h2>🛡️ ${esc(activeBuildObj.meta.n || "Build PoE 2")} — ${esc(stage.name)}</h2>
+              <h2 style="margin:0">🛡️ ${esc(activeBuildObj.meta.n || "Build PoE 2")} — ${esc(stage.name)}</h2>
               <div class="muted-desc">${cls.name} · ${asc ? asc.name : "Base"} (${b.ascSpent}/${b.maxAscendancyPoints}) · Nivel ${stage.l} · Pasivos ${b.totalUsed}/${b.maxTotalPoints} · Anoint: ${calc.treeAgg.anointedEntry ? esc(calc.treeAgg.anointedEntry.node.name) : "Ninguno"}</div>
             </div>
             <div class="btn-row">
-              <button id="ovCopyCodeBtn" class="btn-primary">📋 Copiar Código v:2</button>
-              <button id="ovDownloadMdBtn" class="btn-secondary">📄 Guía .MD</button>
-              <button id="ovDownloadJsonBtn" class="btn-secondary">📦 .JSON</button>
+              <button type="button" id="ovCopyCodeBtn" class="btn-primary">📋 Copiar Código v:2</button>
+              <button type="button" id="ovDownloadMdBtn" class="btn-secondary">📄 Guía .MD</button>
+              <button type="button" id="ovDownloadJsonBtn" class="btn-secondary">📦 .JSON</button>
             </div>
           </div>
           ${valPanel}
@@ -1249,9 +2232,97 @@
         downloadOrDialog(`${(activeBuildObj.meta.n || "poe2-build").replace(/[^a-z0-9]+/gi, "-")}.json`, JSON.stringify(activeBuildObj, null, 2));
       });
       document.getElementById("ovStageNotesInp").addEventListener("change", (e) => {
+        if (session.viewOnly) return;
         stage.notes = e.target.value;
         syncActiveBuildToLibrary(true);
       });
+
+      syncReadOnlyControls();
+    }
+
+    // =========================================================================
+    // TAB 6: EXPORT VIEW (V2 LIBRARY + STATS + DOWNLOADS — NO V1 SILOS)
+    // =========================================================================
+    function renderExportSavedBuilds() {
+      const container = document.getElementById("savedBuildsList");
+      if (!container) return;
+      const list = library.builds || [];
+      if (list.length === 0) {
+        container.innerHTML = `<div class="muted-desc">Aún no hay builds guardadas en la biblioteca persistente.</div>`;
+        return;
+      }
+      container.innerHTML = list
+        .map((b) => {
+          const isActive = b.id === library.activeBuildId;
+          return `
+            <div class="saved-build-item" style="${isActive ? "border-color:var(--gold-bright)" : ""}">
+              <div style="min-width:0;flex:1">
+                <strong style="color:${isActive ? "var(--gold-bright)" : "var(--text-main)"}">${esc(b.name)}${isActive ? " (Activa)" : ""}</strong>
+                <div class="muted-desc">${esc(b.className || "")} · ${esc(b.ascName || "Base")} · Nvl ${b.level || 100} · ${(b.totalDps || 0).toLocaleString()} DPS</div>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn-secondary exp-load-btn" data-bid="${esc(b.id)}">Cargar</button>
+                <button type="button" class="btn-secondary exp-copy-btn" data-bid="${esc(b.id)}">📋</button>
+                <button type="button" class="btn-secondary exp-del-btn" data-bid="${esc(b.id)}">✕</button>
+              </div>
+            </div>`;
+        })
+        .join("");
+
+      container.querySelectorAll(".exp-load-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const rec = library.builds.find((x) => x.id === btn.dataset.bid);
+          if (!rec) return;
+          syncActiveBuildToLibrary(false);
+          loadBuildIntoEditor(rec, rec.id);
+          showToast(`Build "${rec.name}" cargada.`);
+        })
+      );
+      container.querySelectorAll(".exp-copy-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const rec = library.builds.find((x) => x.id === btn.dataset.bid);
+          if (!rec) return;
+          navigator.clipboard.writeText(rec.code).then(() => showToast("Código v:2 copiado."));
+        })
+      );
+      container.querySelectorAll(".exp-del-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          if (library.builds.length <= 1) {
+            showToast("Debe quedar al menos 1 build en la biblioteca.");
+            return;
+          }
+          const id = btn.dataset.bid;
+          library.builds = library.builds.filter((x) => x.id !== id);
+          if (library.activeBuildId === id) {
+            loadBuildIntoEditor(library.builds[0], library.builds[0].id);
+          } else {
+            persistState();
+            renderExportSavedBuilds();
+          }
+          showToast("Build eliminada.");
+        })
+      );
+    }
+
+    function generateV2StatsSummary(ev) {
+      if (!ev) return "";
+      const { stage, calc, val } = ev;
+      const cls = engine.getActiveClass();
+      const asc = engine.getActiveAscendancy();
+      const b = engine.getBudget();
+      const m = calc.mainSkillDps || {};
+      const r = calc.defences.resistances;
+      return [
+        `# ${activeBuildObj.meta.n || "PoE 2 Build"} — ${stage.name}`,
+        `Clase: ${cls.name} (${asc ? asc.name : "Base"}) | Nivel: ${stage.l} | Pasivos: ${b.totalUsed}/${b.maxTotalPoints} | Asc: ${b.ascSpent}/${b.maxAscendancyPoints}`,
+        `Atributos: Fue ${calc.attributes.totalStr} / Des ${calc.attributes.totalDex} / Int ${calc.attributes.totalInt}`,
+        `Espíritu: ${calc.spirit.reservedActive}/${calc.spirit.max}`,
+        `Habilidad Principal: ${m.name || "—"} | Total DPS: ${(m.totalDps || 0).toLocaleString()} (Golpe: ${(m.hitDps || 0).toLocaleString()}, Veneno: ${((m.normalPoisonDps || 0) + (m.necroticTotalDps || 0)).toLocaleString()})`,
+        `Defensas: Vida ${calc.defences.maxLife} | ES ${calc.defences.maxEs} | Evasión ${calc.defences.evasion} | Armadura ${calc.defences.armour} | EHP ${calc.defences.ehp.toLocaleString()} | Mov +${calc.defences.moveSpeedPct}%`,
+        `Resistencias: Fuego ${r.rawFire}% | Frío ${r.rawCold}% | Rayo ${r.rawLight}% | Caos ${r.rawChaos}%`,
+        `Avisos de validación: ${val.issues.length}`,
+        ...(val.issues.length ? val.issues.map((i) => `- ${i.detail}`) : []),
+      ].join("\n");
     }
 
     // =========================================================================
@@ -1289,7 +2360,7 @@
       bodyEl.innerHTML = `
         <div class="card-head-row">
           <div class="muted-desc">Dominios permitidos: únicamente servidores oficiales de Grinding Gear Games (pathofexile.com y github.com/grindinggear/poe2-skilltree-export).</div>
-          <button id="runGggSyncBtn" class="btn-primary">🔄 Actualizar desde Servidores Oficiales GGG</button>
+          <button type="button" id="runGggSyncBtn" class="btn-primary">🔄 Actualizar desde Servidores Oficiales GGG</button>
         </div>
         ${impactHtml}
         ${logsHtml ? `<div><strong>Registro de Conexión Oficial:</strong><div style="display:flex;flex-direction:column;gap:5px;margin-top:6px">${logsHtml}</div></div>` : ""}
@@ -1324,6 +2395,277 @@
       modal.classList.remove("hidden");
     }
 
+    // =========================================================================
+    // INTEGRATED GITHUB REPOSITORY AUTO-UPDATER MODAL
+    // =========================================================================
+    function renderAppUpdateModal() {
+      const modal = document.getElementById("appUpdateModal");
+      const metaEl = document.getElementById("appUpdateModalMeta");
+      const bodyEl = document.getElementById("appUpdateModalBody");
+      if (!modal || !metaEl || !bodyEl) return;
+
+      const repoUrl = (appUpdateState.info && appUpdateState.info.repoUrl) || "https://github.com/El-Ronin/poe2-build-planner";
+      const info = appUpdateState.info;
+      const chk = appUpdateState.checkResult;
+
+      if (!desktop || typeof desktop.getAppUpdateInfo !== "function") {
+        metaEl.textContent = "Entorno navegador (sin puente Electron)";
+        bodyEl.innerHTML = `
+          <div class="update-status-card">
+            <strong>ℹ️ Actualizador integrado disponible en la app de escritorio</strong>
+            <p class="muted-desc">Estás ejecutando la versión web en navegador. Para comprobar e instalar actualizaciones automáticamente desde GitHub, abre la aplicación de escritorio Electron o visita el repositorio:</p>
+            <div><a class="update-repo-link" href="${esc(repoUrl)}" target="_blank" rel="noopener noreferrer">El-Ronin/poe2-build-planner ↗</a></div>
+          </div>
+        `;
+        return;
+      }
+
+      const curVer = (chk && chk.currentVersion) || (info && info.currentVersion) || "—";
+      const modeLabel = ((chk && chk.installMode) || (info && info.installMode)) === "git" ? "Repositorio Git" : "Instalador EXE";
+      const branch = info && info.currentBranch ? info.currentBranch : "—";
+      const commit = (chk && chk.currentCommit) || (info && info.currentCommit) || "—";
+      const dirty = Boolean((chk && chk.dirtyWorkingTree) || (info && info.dirtyWorkingTree));
+
+      metaEl.textContent = `Versión local: v${curVer} · Modo: ${modeLabel} · Commit: ${commit}`;
+
+      let statusHtml = `<div class="update-status-card"><strong>ℹ️ Estado sin comprobar</strong><span class="muted-desc">Pulsa "Comprobar Actualizaciones" para consultar GitHub.</span></div>`;
+      if (appUpdateState.checking) {
+        statusHtml = `<div class="update-status-card"><strong>⏳ Comprobando actualizaciones en GitHub...</strong><span class="muted-desc">Consultando releases, commits y package.json remoto.</span></div>`;
+      } else if (chk) {
+        if (chk.state === "up_to_date") {
+          statusHtml = `<div class="update-status-card status-ok">
+            <strong style="color:#7ee8b2">✓ Actualizado</strong>
+            <span class="muted-desc">Tienes la última versión disponible (v${esc(curVer)} · ${esc(commit)}).${chk.checkedAt ? ` Comprobado: ${esc(new Date(chk.checkedAt).toLocaleString())}` : ""}</span>
+          </div>`;
+        } else if (chk.state === "update_available") {
+          statusHtml = `<div class="update-status-card status-available">
+            <strong style="color:#ffd87a">⬆ Nueva versión disponible</strong>
+            <span class="muted-desc">
+              Remota: <strong>v${esc(chk.remoteVersion || "?")}</strong>
+              ${chk.remoteCommit ? ` · Commit ${esc(chk.remoteCommit)}` : ""}
+              ${chk.behindCount > 0 ? ` · ${chk.behindCount} commit(s) pendiente(s)` : ""}
+            </span>
+          </div>`;
+        } else {
+          statusHtml = `<div class="update-status-card status-error">
+            <strong style="color:#ff9b9b">⚠ Error de conexión</strong>
+            <span class="muted-desc">${esc(chk.error || "No se pudo conectar con GitHub.")}</span>
+          </div>`;
+        }
+      }
+
+      const progressPct = appUpdateState.progress ? Math.max(0, Math.min(100, Number(appUpdateState.progress.percent) || 0)) : 0;
+      const progressHtml =
+        appUpdateState.checking || appUpdateState.applying || appUpdateState.progress
+          ? `<div class="update-progress-wrap">
+              <div class="card-head-row" style="font-size:11.5px">
+                <span>${esc((appUpdateState.progress && appUpdateState.progress.message) || "Procesando...")}</span>
+                <span>${progressPct}%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${progressPct}%"></div></div>
+            </div>`
+          : "";
+
+      const applyResultHtml = appUpdateState.applyResult
+        ? appUpdateState.applyResult.ok
+          ? `<div class="update-status-card status-ok">
+              <strong style="color:#7ee8b2">✓ Actualización completada</strong>
+              <span class="muted-desc">${esc(appUpdateState.applyResult.message || "Aplicación actualizada.")}</span>
+              ${appUpdateState.applyResult.needsReload ? `<div><button type="button" id="reloadAfterUpdateBtn" class="btn-primary">↻ Recargar App</button></div>` : ""}
+            </div>`
+          : `<div class="update-status-card status-error">
+              <strong style="color:#ff9b9b">⚠ Error al instalar la actualización</strong>
+              <span class="muted-desc">${esc(appUpdateState.applyResult.error || "Error desconocido.")}</span>
+            </div>`
+        : "";
+
+      const confirmBoxHtml = appUpdateState.confirmPending
+        ? `<div class="update-confirm-box">
+            <strong>¿Confirmas instalar la actualización ahora?</strong>
+            <span class="muted-desc">
+              ${
+                ((chk && chk.installMode) || (info && info.installMode)) === "git"
+                  ? dirty
+                    ? "Hay cambios locales sin guardar: se creará un respaldo automático con git stash antes de ejecutar git pull --ff-only origin main."
+                    : "Se ejecutará git pull --ff-only origin main y npm install solo si cambió package.json."
+                  : "Se descargará el instalador .exe oficial desde la release de GitHub y se abrirá para completar la actualización."
+              }
+            </span>
+            <div class="btn-row">
+              <button type="button" id="confirmAppUpdateBtn" class="btn-primary">Sí, instalar ahora</button>
+              <button type="button" id="cancelAppUpdateBtn" class="btn-secondary">Cancelar</button>
+            </div>
+          </div>`
+        : "";
+
+      const changelog = chk && Array.isArray(chk.changelog) ? chk.changelog : [];
+      const changelogHtml =
+        changelog.length > 0
+          ? `<div>
+              <strong>Cambios recientes / Changelog (${changelog.length}):</strong>
+              <div class="update-changelog-list" style="margin-top:6px">
+                ${changelog
+                  .map(
+                    (c) => `<div class="patch-log-row">
+                      <span><span class="badge-chip gold">${esc(c.sha || "")}</span> ${esc(c.message || "")}</span>
+                      <span class="muted-desc" style="white-space:nowrap">${esc(c.date || "")}</span>
+                    </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>`
+          : "";
+
+      const releaseNotesHtml =
+        chk && chk.releaseNotes
+          ? `<div>
+              <strong>Notas de la Release (${esc(chk.releaseTitle || chk.remoteVersion || "")}):</strong>
+              <pre class="update-notes-pre" style="margin-top:6px">${esc(chk.releaseNotes)}</pre>
+            </div>`
+          : "";
+
+      const canInstall = Boolean(chk && chk.state === "update_available" && !appUpdateState.applying && !appUpdateState.checking);
+
+      bodyEl.innerHTML = `
+        <div class="update-meta-grid">
+          <div class="kpi-box"><div class="kpi-label">Versión Actual</div><div class="kpi-val" style="font-size:16px">v${esc(curVer)}</div></div>
+          <div class="kpi-box"><div class="kpi-label">Modo de Instalación</div><div class="kpi-val" style="font-size:15px">${esc(modeLabel)}</div></div>
+          <div class="kpi-box"><div class="kpi-label">Rama / Commit</div><div class="kpi-val" style="font-size:14px">${esc(branch)} · ${esc(commit)}</div></div>
+          <div class="kpi-box"><div class="kpi-label">Repositorio</div><div><a href="${esc(repoUrl)}" id="openAppRepoLink" class="update-repo-link">El-Ronin/poe2-build-planner ↗</a></div></div>
+        </div>
+        ${dirty ? `<div class="badge-chip err" style="padding:6px 10px;border-radius:6px">⚠ Árbol de trabajo local con cambios sin guardar (se respaldará automáticamente con git stash al actualizar).</div>` : ""}
+        ${statusHtml}
+        ${applyResultHtml}
+        ${confirmBoxHtml}
+        ${progressHtml}
+        <div class="btn-row">
+          <button type="button" id="runAppUpdateCheckBtn" class="btn-secondary"${appUpdateState.checking || appUpdateState.applying ? " disabled" : ""}>🔍 Comprobar Actualizaciones</button>
+          ${canInstall && !appUpdateState.confirmPending ? `<button type="button" id="startAppUpdateInstallBtn" class="btn-primary">⬆️ Instalar Actualización</button>` : ""}
+        </div>
+        ${releaseNotesHtml}
+        ${changelogHtml}
+      `;
+
+      const repoLink = document.getElementById("openAppRepoLink");
+      if (repoLink) {
+        repoLink.addEventListener("click", (e) => {
+          e.preventDefault();
+          const targetUrl = (chk && chk.releaseUrl) || repoUrl;
+          if (desktop.openExternalRepoUrl) desktop.openExternalRepoUrl(targetUrl).catch(() => {});
+        });
+      }
+
+      const checkBtn = document.getElementById("runAppUpdateCheckBtn");
+      if (checkBtn) {
+        checkBtn.addEventListener("click", () => runAppUpdateCheck(false));
+      }
+
+      const startBtn = document.getElementById("startAppUpdateInstallBtn");
+      if (startBtn) {
+        startBtn.addEventListener("click", () => {
+          appUpdateState.confirmPending = true;
+          renderAppUpdateModal();
+        });
+      }
+
+      const cancelBtn = document.getElementById("cancelAppUpdateBtn");
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", () => {
+          appUpdateState.confirmPending = false;
+          renderAppUpdateModal();
+        });
+      }
+
+      const confirmBtn = document.getElementById("confirmAppUpdateBtn");
+      if (confirmBtn) {
+        confirmBtn.addEventListener("click", async () => {
+          appUpdateState.confirmPending = false;
+          appUpdateState.applying = true;
+          appUpdateState.applyResult = null;
+          appUpdateState.progress = { percent: 5, message: "Iniciando actualización..." };
+          renderAppUpdateModal();
+          try {
+            const res = await desktop.applyAppUpdate({ autoStash: true });
+            appUpdateState.applyResult = res;
+            if (res && res.ok) {
+              appUpdateState.info = await desktop.getAppUpdateInfo().catch(() => appUpdateState.info);
+              showToast("Actualización instalada correctamente.");
+            } else {
+              showToast(`Error al actualizar: ${(res && res.error) || "desconocido"}`);
+            }
+          } catch (err) {
+            appUpdateState.applyResult = { ok: false, error: err.message || String(err) };
+          } finally {
+            appUpdateState.applying = false;
+            renderAppUpdateModal();
+          }
+        });
+      }
+
+      const reloadBtn = document.getElementById("reloadAfterUpdateBtn");
+      if (reloadBtn) {
+        reloadBtn.addEventListener("click", () => {
+          if (desktop.reloadApp) desktop.reloadApp();
+          else window.location.reload();
+        });
+      }
+    }
+
+    async function runAppUpdateCheck(silent = false) {
+      if (!desktop || typeof desktop.checkAppUpdate !== "function") return;
+      if (appUpdateState.checking) return;
+      appUpdateState.checking = true;
+      appUpdateState.applyResult = null;
+      appUpdateState.confirmPending = false;
+      if (!silent) {
+        appUpdateState.progress = { percent: 5, message: "Conectando con GitHub..." };
+        renderAppUpdateModal();
+      }
+      try {
+        if (!appUpdateState.info && desktop.getAppUpdateInfo) {
+          appUpdateState.info = await desktop.getAppUpdateInfo();
+        }
+        const res = await desktop.checkAppUpdate({ silent });
+        appUpdateState.checkResult = res;
+        const badge = document.getElementById("appUpdateBadge");
+        if (badge) badge.classList.toggle("hidden", !(res && res.state === "update_available"));
+        if (!silent) {
+          if (res && res.state === "update_available") showToast(`Nueva actualización disponible: v${res.remoteVersion || "?"}`);
+          else if (res && res.state === "up_to_date") showToast("Tu aplicación ya está actualizada.");
+          else if (res && res.error) showToast("No se pudo comprobar actualizaciones en GitHub.");
+        }
+      } catch (err) {
+        if (!silent) {
+          appUpdateState.checkResult = { ok: false, state: "error", error: err.message || String(err) };
+        }
+      } finally {
+        appUpdateState.checking = false;
+        appUpdateState.progress = null;
+        if (!silent) renderAppUpdateModal();
+      }
+    }
+
+    async function openAppUpdateModal() {
+      const modal = document.getElementById("appUpdateModal");
+      if (!modal) return;
+      modal.classList.remove("hidden");
+      if (desktop && typeof desktop.onAppUpdateProgress === "function" && !appUpdateState.unsubscribeProgress) {
+        appUpdateState.unsubscribeProgress = desktop.onAppUpdateProgress((prog) => {
+          appUpdateState.progress = prog;
+          if (!modal.classList.contains("hidden")) renderAppUpdateModal();
+        });
+      }
+      if (desktop && typeof desktop.getAppUpdateInfo === "function") {
+        try {
+          appUpdateState.info = await desktop.getAppUpdateInfo();
+          if (appUpdateState.info && appUpdateState.info.cachedCheck && !appUpdateState.checkResult) {
+            appUpdateState.checkResult = appUpdateState.info.cachedCheck;
+          }
+        } catch (_) {}
+      }
+      renderAppUpdateModal();
+    }
+
     function downloadOrDialog(filename, content) {
       if (desktop) {
         desktop.exportFileDialog({ defaultName: filename, content });
@@ -1343,6 +2685,10 @@
       try {
         if (currentView === "tree") {
           if (global.Poe2Planner.renderQuickDrawer) global.Poe2Planner.renderQuickDrawer();
+          const jewelsDrawer = document.getElementById("treeJewelsDrawer");
+          if (jewelsDrawer && !jewelsDrawer.classList.contains("collapsed")) {
+            renderTreeJewelsDrawer(ev);
+          }
           renderer._resize();
           renderer.needsRender = true;
           renderer.render();
@@ -1381,6 +2727,7 @@
             }
             promptEl.value = txt;
           }
+          renderExportSavedBuilds();
         }
       } catch (err) {
         console.error("Error rendering view", currentView, err);
@@ -1391,7 +2738,74 @@
           errRoot.innerHTML = `<div class="panel-card" style="border-color:#ff4d4d"><h3 style="color:#ff8a8a">Error al renderizar la vista (${esc(currentView)})</h3><pre class="muted-desc">${esc(err.stack || err.message)}</pre></div>`;
         }
       }
-      if (saveNow) syncActiveBuildToLibrary(true);
+      syncReadOnlyControls();
+      if (saveNow) syncActiveBuildToLibrary(true, ev);
+    }
+
+    // =========================================================================
+    // CONNECT POE2PLANNER HOOKS (NO LEGACY CAPTURE MOUSEUP ON #treeCanvas!)
+    // =========================================================================
+    global.Poe2Planner.canEdit = () => !session.viewOnly;
+    global.Poe2Planner.onTreeMutated = () => refreshAllViews(true);
+    global.Poe2Planner.onJewelSocketClick = (nid) => openTreeJewelsDrawer(nid);
+
+    // Wire Dual Right Drawers (never collide)
+    const jewelsDrawerToggleBtn = document.getElementById("jewelsDrawerToggleBtn");
+    const jewelsDrawerCloseBtn = document.getElementById("jewelsDrawerCloseBtn");
+    const drawerAddJewelBtn = document.getElementById("drawerAddJewelBtn");
+    const drawerGoItemsBtn = document.getElementById("drawerGoItemsBtn");
+    const quickToggleBtn = document.getElementById("drawerToggleBtn");
+    const quickCloseBtn = document.getElementById("drawerCloseBtn");
+
+    if (jewelsDrawerToggleBtn) {
+      jewelsDrawerToggleBtn.addEventListener("click", () => {
+        setRightDrawerState("jewels");
+        renderTreeJewelsDrawer(evaluateCurrent());
+      });
+    }
+    if (jewelsDrawerCloseBtn) {
+      jewelsDrawerCloseBtn.addEventListener("click", () => setRightDrawerState("none"));
+    }
+    if (drawerAddJewelBtn) {
+      drawerAddJewelBtn.addEventListener("click", () => {
+        if (session.viewOnly) return;
+        const stage = getActiveStage();
+        if (!stage) return;
+        if (!Array.isArray(stage.items.jewels)) stage.items.jewels = [];
+        stage.items.jewels.push(buildJewelDefault());
+        refreshAllViews();
+      });
+    }
+    if (drawerGoItemsBtn) {
+      drawerGoItemsBtn.addEventListener("click", () => {
+        switchView("items");
+        setTimeout(() => {
+          const sec = document.getElementById("standaloneTreeJewelsSection");
+          if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 40);
+      });
+    }
+    // Intercept quick summary drawer toggle/close so toggle stack stays in sync & drawers never overlap
+    if (quickToggleBtn) {
+      quickToggleBtn.addEventListener(
+        "click",
+        (e) => {
+          e.stopImmediatePropagation();
+          setRightDrawerState("quick");
+          if (global.Poe2Planner.renderQuickDrawer) global.Poe2Planner.renderQuickDrawer();
+        },
+        true
+      );
+    }
+    if (quickCloseBtn) {
+      quickCloseBtn.addEventListener(
+        "click",
+        (e) => {
+          e.stopImmediatePropagation();
+          setRightDrawerState("none");
+        },
+        true
+      );
     }
 
     // Wire UI Events
@@ -1408,10 +2822,20 @@
     document.getElementById("viewEditToggleBtn").addEventListener("click", () => {
       session.viewOnly = !session.viewOnly;
       refreshAllViews();
-      showToast(session.viewOnly ? "Modo Solo Vista activado." : "Modo Edición activado.");
+      showToast(session.viewOnly ? "🔒 Modo Solo Lectura activado." : "✏️ Modo Edición activado.");
     });
 
+    const bannerEnableEditBtn = document.getElementById("bannerEnableEditBtn");
+    if (bannerEnableEditBtn) {
+      bannerEnableEditBtn.addEventListener("click", () => {
+        session.viewOnly = false;
+        refreshAllViews();
+        showToast("✏️ Modo Edición activado.");
+      });
+    }
+
     document.getElementById("spiritBaseSelect").addEventListener("change", (e) => {
+      if (session.viewOnly) return;
       const st = getActiveStage();
       if (st) st.spBase = Number(e.target.value) || 0;
       refreshAllViews();
@@ -1419,11 +2843,13 @@
 
     // Stage bar actions
     document.getElementById("addStageBtn").addEventListener("click", () => {
+      if (session.viewOnly) return;
       const st = buildApi.addStage(activeBuildObj, `Etapa ${activeBuildObj.stages.length + 1}`);
       buildApi.applyStageTreeToEngine(st);
       refreshAllViews();
     });
     document.getElementById("cloneStageBtn").addEventListener("click", () => {
+      if (session.viewOnly) return;
       const cur = getActiveStage();
       buildApi.syncStageTreeFromEngine(cur);
       const clone = JSON.parse(JSON.stringify(cur));
@@ -1435,6 +2861,7 @@
       refreshAllViews();
     });
     document.getElementById("renameStageBtn").addEventListener("click", () => {
+      if (session.viewOnly) return;
       const cur = getActiveStage();
       const next = window.prompt("Nuevo nombre para la etapa:", cur.name);
       if (next && next.trim()) {
@@ -1443,6 +2870,7 @@
       }
     });
     document.getElementById("deleteStageBtn").addEventListener("click", () => {
+      if (session.viewOnly) return;
       if (activeBuildObj.stages.length <= 1) {
         showToast("Debe quedar al menos 1 etapa en la build.");
         return;
@@ -1570,6 +2998,15 @@
       document.getElementById("patchModal").classList.add("hidden")
     );
 
+    const appUpdateModalBtn = document.getElementById("appUpdateModalBtn");
+    if (appUpdateModalBtn) appUpdateModalBtn.addEventListener("click", openAppUpdateModal);
+    const appUpdateModalClose = document.getElementById("appUpdateModalClose");
+    if (appUpdateModalClose) {
+      appUpdateModalClose.addEventListener("click", () =>
+        document.getElementById("appUpdateModal").classList.add("hidden")
+      );
+    }
+
     if (desktop && desktop.isDevMode) {
       const topRight = document.querySelector(".topbar-right");
       if (topRight) {
@@ -1588,9 +3025,9 @@
           metaEl.textContent = "Atajos: F12 / Ctrl+Shift+I (DevTools) · F5 / Ctrl+R (Recargar código sin reiniciar)";
           bodyEl.innerHTML = `
             <div class="btn-row">
-              <button id="devOpenToolsBtn" class="btn-secondary">🔍 Abrir / Cerrar DevTools (F12)</button>
-              <button id="devReloadCodeBtn" class="btn-secondary">↻ Recargar Código (F5)</button>
-              <button id="devRunAuditBtn" class="btn-primary">✅ Ejecutar Auditoría (verify_all.js)</button>
+              <button type="button" id="devOpenToolsBtn" class="btn-secondary">🔍 Abrir / Cerrar DevTools (F12)</button>
+              <button type="button" id="devReloadCodeBtn" class="btn-secondary">↻ Recargar Código (F5)</button>
+              <button type="button" id="devRunAuditBtn" class="btn-primary">✅ Ejecutar Auditoría (verify_all.js)</button>
             </div>
             <div class="kpi-box" style="margin-top:8px">
               <div class="kpi-label">Resultado de Auditoría Automática</div>
@@ -1612,38 +3049,79 @@
       }
     }
 
-    // Override import button in tab Export so it accepts v2 & v1 cleanly into active build
+    // Export tab v2 handlers (eliminate v1 silos; app.js skips v1 when __poe2V2Managed = true)
     const impBtn = document.getElementById("importCodeBtn");
     if (impBtn) {
-      impBtn.addEventListener("click", (e) => {
-        e.stopImmediatePropagation();
-        const val = document.getElementById("importCodeInput").value;
-        try {
-          const decoded = codec.decodeAnyBuild(val);
-          loadBuildIntoEditor(decoded, `bld_${Date.now().toString(36)}`);
-          showToast("Build v2/v1 importada correctamente.");
-        } catch (err) {
-          showToast(`Error al importar: ${err.message}`);
-        }
-      }, true);
-    }
-
-    // Override passive tree canvas clicks to trigger our full sync + ViewOnly guard
-    const treeCanvas = document.getElementById("treeCanvas");
-    if (treeCanvas) {
-      treeCanvas.addEventListener(
-        "mouseup",
+      impBtn.addEventListener(
+        "click",
         (e) => {
-          if (session.viewOnly && e.button === 0) {
-            showToast("Modo Solo Vista activo — cambia a ✏️ Edición para modificar nodos.");
-            e.stopPropagation();
-            return;
+          e.stopImmediatePropagation();
+          if (session.viewOnly) return;
+          const val = document.getElementById("importCodeInput").value;
+          try {
+            const decoded = codec.decodeAnyBuild(val);
+            loadBuildIntoEditor(decoded, `bld_${Date.now().toString(36)}`);
+            showToast("Build v2/v1 importada correctamente.");
+          } catch (err) {
+            showToast(`Error al importar: ${err.message}`);
           }
-          setTimeout(() => refreshAllViews(true), 25);
         },
         true
       );
     }
+
+    const saveBuildBtn = document.getElementById("saveBuildBtn");
+    if (saveBuildBtn) {
+      saveBuildBtn.addEventListener("click", () => {
+        if (session.viewOnly) return;
+        syncActiveBuildToLibrary(true);
+        renderExportSavedBuilds();
+        showToast(`Build "${activeBuildObj.meta.n || "Sin título"}" guardada en biblioteca.`);
+      });
+    }
+
+    const saveBuildCopyBtn = document.getElementById("saveBuildCopyBtn");
+    if (saveBuildCopyBtn) {
+      saveBuildCopyBtn.addEventListener("click", () => {
+        if (session.viewOnly) return;
+        syncActiveBuildToLibrary(false);
+        const clone = codec.decodeAnyBuild(codec.encodeBuildV2(activeBuildObj));
+        clone.meta.n = `${clone.meta.n || "Build"} (Copia)`;
+        loadBuildIntoEditor(clone, `bld_${Date.now().toString(36)}`);
+        renderExportSavedBuilds();
+        showToast(`Copia "${clone.meta.n}" guardada en biblioteca.`);
+      });
+    }
+
+    const copyStatsOnlyBtn = document.getElementById("copyStatsOnlyBtn");
+    if (copyStatsOnlyBtn) {
+      copyStatsOnlyBtn.addEventListener("click", () => {
+        const txt = generateV2StatsSummary(evaluateCurrent());
+        navigator.clipboard
+          .writeText(txt)
+          .then(() => showToast("Resumen de estadísticas PoE 2 copiado."))
+          .catch(() => showToast("No se pudo copiar al portapapeles."));
+      });
+    }
+
+    const downloadMdBtn = document.getElementById("downloadMdBtn");
+    if (downloadMdBtn) {
+      downloadMdBtn.addEventListener("click", () => {
+        const slug = (activeBuildObj.meta.n || "poe2-build").toLowerCase().replace(/[^a-z0-9]+/gi, "-");
+        const md = buildApi.exportMarkdownGuide(activeBuildObj, session.langMode);
+        downloadOrDialog(`${slug}.md`, md);
+      });
+    }
+
+    const downloadJsonBtn = document.getElementById("downloadJsonBtn");
+    if (downloadJsonBtn) {
+      downloadJsonBtn.addEventListener("click", () => {
+        const slug = (activeBuildObj.meta.n || "poe2-build").toLowerCase().replace(/[^a-z0-9]+/gi, "-");
+        downloadOrDialog(`${slug}.json`, JSON.stringify(activeBuildObj, null, 2));
+      });
+    }
+
+    // Character controls sync
     ["classSelect", "ascendancySelect", "levelInput", "questInput", "ascMaxSelect"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener("change", () => setTimeout(() => refreshAllViews(true), 25));
@@ -1653,7 +3131,7 @@
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener("input", () => {
-        if (!activeBuildObj) return;
+        if (!activeBuildObj || session.viewOnly) return;
         activeBuildObj.meta.n = document.getElementById("buildNameInput").value;
         activeBuildObj.meta.sk = document.getElementById("buildSkillsInput").value;
         activeBuildObj.meta.g = document.getElementById("aiGoalSelect").value;
@@ -1740,12 +3218,33 @@
       if (desktop && desktop.isSmokeTest && desktop.reportSmokeReady) {
         const tabsToAudit = ["builds", "gems", "items", "stats", "overview", "export", "tree"];
         const metrics = {};
+        let hasRawColorSuffix = false;
+
+        // Audit all 7 tabs in Edit mode
+        session.viewOnly = false;
         for (const t of tabsToAudit) {
           switchView(t);
-          if (t === "gems") metrics.gemCardsCount = document.querySelectorAll("#gemsViewRoot .gem-card").length;
+          if (t === "gems") {
+            metrics.gemCardsCount = document.querySelectorAll("#gemsViewRoot .gem-card").length;
+            const optsText = Array.from(document.querySelectorAll("#gemsViewRoot select option"))
+              .map((o) => o.textContent || "")
+              .join("\n");
+            if (/\(\s*(?:GREEN|BLUE|RED)\s*\)/i.test(optsText)) hasRawColorSuffix = true;
+            // Verify explorer panel exists
+            metrics.hasGemExplorer = Boolean(document.getElementById("gemExplorerPanel"));
+          }
           if (t === "items") metrics.itemSlotsCount = document.querySelectorAll("#itemsViewRoot .slot-btn").length;
           if (t === "overview") metrics.overviewTablesCount = document.querySelectorAll("#overviewViewRoot .compare-table").length;
         }
+
+        // Verify toggling view-only ON and OFF across key checks
+        session.viewOnly = true;
+        refreshAllViews(false);
+        const bannerEl = document.getElementById("readOnlyBanner");
+        const voActive = Boolean(bannerEl && !bannerEl.classList.contains("hidden"));
+        session.viewOnly = false;
+        refreshAllViews(false);
+
         const canvasEl = document.getElementById("treeCanvas");
         const clsEl = document.getElementById("classSelect");
         desktop.reportSmokeReady({
@@ -1760,6 +3259,12 @@
           gemCardsCount: metrics.gemCardsCount || 0,
           itemSlotsCount: metrics.itemSlotsCount || 0,
           overviewTablesCount: metrics.overviewTablesCount || 0,
+          hasViewEditToggle: Boolean(document.getElementById("viewEditToggleBtn")),
+          hasReadOnlyBanner: Boolean(bannerEl) && voActive,
+          hasTreeJewelsDrawer: Boolean(document.getElementById("treeJewelsDrawer")),
+          hasAppUpdateBtn: Boolean(document.getElementById("appUpdateModalBtn")),
+          hasGemExplorer: Boolean(metrics.hasGemExplorer),
+          hasRawColorSuffix,
         });
         return;
       }
@@ -1774,16 +3279,26 @@
         });
       }
 
+      // Silent background app update check (~3s after startup, non-blocking)
+      if (desktop && typeof desktop.checkAppUpdate === "function" && !desktop.isSmokeTest) {
+        setTimeout(() => {
+          runAppUpdateCheck(true).catch(() => {});
+        }, 3000);
+      }
+
       // Auto-check official GGG patch notes in background if stale (> 12h) or legacy PoE 1 forum cache ("3.*")
       const isLegacyPoe1Patch = /^3\./.test(String(patchCache.patchVersion || ""));
       if (desktop && (isLegacyPoe1Patch || !patchCache.lastCheckedAt || Date.now() - Date.parse(patchCache.lastCheckedAt) > 12 * 3600 * 1000)) {
-        desktop.checkForPatchUpdates({ force: isLegacyPoe1Patch }).then((res) => {
-          if (res && res.patchCache) {
-            patchCache = res.patchCache;
-            catalog.rebuild(patchCache);
-            refreshAllViews(false);
-          }
-        }).catch(() => {});
+        desktop
+          .checkForPatchUpdates({ force: isLegacyPoe1Patch })
+          .then((res) => {
+            if (res && res.patchCache) {
+              patchCache = res.patchCache;
+              catalog.rebuild(patchCache);
+              refreshAllViews(false);
+            }
+          })
+          .catch(() => {});
       }
     }
 
