@@ -150,60 +150,66 @@
     }
 
     exportMarkdownGuide(buildObj, langMode = "dual") {
+      const savedIdx = buildObj.activeStage || 0;
       const lines = [];
       lines.push(`# ${buildObj.meta.n || "Path of Exile 2 Build"}`);
       if (buildObj.meta.nt) lines.push(`> ${buildObj.meta.nt}`);
       lines.push("");
 
-      for (let i = 0; i < buildObj.stages.length; i++) {
-        const ev = this.evaluateStage(buildObj, i, "set1");
-        const st = ev.stage;
-        const cls = this.treeEngine.getActiveClass();
-        const asc = this.treeEngine.getActiveAscendancy();
-        const b = this.treeEngine.getBudget();
-        const c = ev.calc;
+      try {
+        for (let i = 0; i < buildObj.stages.length; i++) {
+          const ev = this.evaluateStage(buildObj, i, "set1");
+          const st = ev.stage;
+          const cls = this.treeEngine.getActiveClass();
+          const asc = this.treeEngine.getActiveAscendancy();
+          const b = this.treeEngine.getBudget();
+          const c = ev.calc;
 
-        lines.push(`## Etapa ${i + 1}: ${st.name}`);
-        lines.push(`- **Clase / Ascendencia:** ${cls.name} — ${asc ? asc.name : "Base"} (${b.ascSpent}/${b.maxAscendancyPoints})`);
-        lines.push(`- **Nivel:** ${st.l} · **Pasivos:** ${b.totalUsed}/${b.maxTotalPoints} · **Espíritu:** ${c.spirit.reservedActive}/${c.spirit.max}`);
-        lines.push(`- **Atributos Totales:** STR ${c.attributes.totalStr} | DEX ${c.attributes.totalDex} | INT ${c.attributes.totalInt}`);
-        lines.push(`- **Defensas:** Vida ${c.defences.maxLife} | ES ${c.defences.maxEs} | Maná ${c.defences.maxMana} | Evasión ${c.defences.evasion} | Armadura ${c.defences.armour}`);
-        lines.push(`- **Resistencias:** Fuego ${c.defences.resistances.fire}% | Frío ${c.defences.resistances.cold}% | Rayo ${c.defences.resistances.lightning}% | Caos ${c.defences.resistances.chaos}%`);
-        lines.push(`- **DPS Principal (${c.mainSkillDps.name}):** ${c.mainSkillDps.totalDps.toLocaleString()} DPS total`);
-        if (st.notes) lines.push(`\n**Notas de la etapa:** ${st.notes}`);
+          lines.push(`## Etapa ${i + 1}: ${st.name}`);
+          lines.push(`- **Clase / Ascendencia:** ${cls.name} — ${asc ? asc.name : "Base"} (${b.ascSpent}/${b.maxAscendancyPoints})`);
+          lines.push(`- **Nivel:** ${st.l} · **Pasivos:** ${b.totalUsed}/${b.maxTotalPoints} · **Espíritu:** ${c.spirit.reservedActive}/${c.spirit.max}`);
+          lines.push(`- **Atributos Totales:** STR ${c.attributes.totalStr} | DEX ${c.attributes.totalDex} | INT ${c.attributes.totalInt}`);
+          lines.push(`- **Defensas:** Vida ${c.defences.maxLife} | ES ${c.defences.maxEs} | Maná ${c.defences.maxMana} | Evasión ${c.defences.evasion} | Armadura ${c.defences.armour}`);
+          lines.push(`- **Resistencias:** Fuego ${c.defences.resistances.fire}% | Frío ${c.defences.resistances.cold}% | Rayo ${c.defences.resistances.lightning}% | Caos ${c.defences.resistances.chaos}%`);
+          lines.push(`- **DPS Principal (${c.mainSkillDps.name}):** ${c.mainSkillDps.totalDps.toLocaleString()} DPS total`);
+          if (st.notes) lines.push(`\n**Notas de la etapa:** ${st.notes}`);
 
-        lines.push(`\n### Gemas & Enlaces`);
-        for (const g of c.gemEval.groups) {
-          const sups = g.enabledSupports.map((s) => i18n.formatName(s, langMode)).join(" + ");
-          lines.push(`- **${i18n.formatName(g.skillDef || g.group.skillId, langMode)}** (Nvl ${g.effectiveLevel}, ${g.effectiveQuality}% Cal.${g.spiritCost ? `, ${g.spiritCost} Espíritu` : ""}): ${sups || "Sin soportes"}`);
+          lines.push(`\n### Gemas & Enlaces`);
+          for (const g of c.gemEval.groups) {
+            const sups = g.enabledSupports.map((s) => i18n.formatName(s, langMode)).join(" + ");
+            lines.push(`- **${i18n.formatName(g.skillDef || g.group.skillId, langMode)}** (Nvl ${g.effectiveLevel}, ${g.effectiveQuality}% Cal.${g.spiritCost ? `, ${g.spiritCost} Espíritu` : ""}): ${sups || "Sin soportes"}`);
+          }
+
+          lines.push(`\n### Equipo & Prioridades`);
+          for (const meta of itemEngine.SLOT_META) {
+            const slotData = st.items.slots[meta.id];
+            if (!slotData) continue;
+            const res = c.itemCol.resolvedSlots[meta.id];
+            const prios = (slotData.priorities || []).map((p) => `#${p.rank} ${p.label || p.statId}`).join(" > ");
+            if (!res && !prios) continue;
+            const itemLabel = res
+              ? res.uniqueDef
+                ? `[Único] ${i18n.formatName(res.uniqueDef, langMode)}`
+                : i18n.formatName(res.baseDef, langMode)
+              : "Sin ítem específico";
+            lines.push(`- **${meta.labelEs}:** ${itemLabel}${prios ? ` | Prioridades: ${prios}` : ""}`);
+          }
+          if (ev.validation.issues.length > 0) {
+            lines.push(`\n### Avisos de Validación (${ev.validation.issues.length})`);
+            for (const iss of ev.validation.issues) lines.push(`- 🔴 ${iss.detail}`);
+          }
+          lines.push("");
         }
 
-        lines.push(`\n### Equipo & Prioridades`);
-        for (const meta of itemEngine.SLOT_META) {
-          const slotData = st.items.slots[meta.id];
-          if (!slotData) continue;
-          const res = c.itemCol.resolvedSlots[meta.id];
-          const prios = (slotData.priorities || []).map((p) => `#${p.rank} ${p.label || p.statId}`).join(" > ");
-          if (!res && !prios) continue;
-          const itemLabel = res
-            ? res.uniqueDef
-              ? `[Único] ${i18n.formatName(res.uniqueDef, langMode)}`
-              : i18n.formatName(res.baseDef, langMode)
-            : "Sin ítem específico";
-          lines.push(`- **${meta.labelEs}:** ${itemLabel}${prios ? ` | Prioridades: ${prios}` : ""}`);
-        }
-        if (ev.validation.issues.length > 0) {
-          lines.push(`\n### Avisos de Validación (${ev.validation.issues.length})`);
-          for (const iss of ev.validation.issues) lines.push(`- 🔴 ${iss.detail}`);
-        }
-        lines.push("");
+        lines.push(`## Código Importable (v2)`);
+        lines.push("```text");
+        lines.push(this.toCode(buildObj));
+        lines.push("```");
+        return lines.join("\n");
+      } finally {
+        const restoreStage = buildObj.stages[savedIdx] || buildObj.stages[0];
+        if (restoreStage) this.applyStageTreeToEngine(restoreStage);
       }
-
-      lines.push(`## Código Importable (v2)`);
-      lines.push("```text");
-      lines.push(this.toCode(buildObj));
-      lines.push("```");
-      return lines.join("\n");
     }
   }
 

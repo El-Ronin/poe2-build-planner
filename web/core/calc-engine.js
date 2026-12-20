@@ -442,10 +442,13 @@
       ((1 - effFireRes / 100) + (1 - effColdRes / 100) + (1 - effLightRes / 100)) / 3;
     const ehp = Math.round((maxLife + maxEs) / Math.max(0.15, avgEleMult));
 
-    // Active Weapon for DPS
+    // Active Weapons for DPS (main + offhand if offhand is a weapon)
     const mainWepSlot = setMode === "set2" ? "weapon2_main" : "weapon1_main";
+    const offWepSlot = setMode === "set2" ? "weapon2_off" : "weapon1_off";
     const mainWep = itemCol.resolvedSlots[mainWepSlot];
-    const wepCalc = (mainWep && mainWep.weaponCalc) || {
+    const offWepRaw = itemCol.resolvedSlots[offWepSlot];
+    const offWep = offWepRaw && offWepRaw.baseDef && offWepRaw.baseDef.slotGroup === "weapon" && offWepRaw.weaponCalc ? offWepRaw : null;
+    const defaultWepCalc = {
       physMin: 12,
       physMax: 24,
       fireMin: 0,
@@ -458,6 +461,37 @@
       chaosMax: 0,
       aps: 1.2,
       critChance: 5.0,
+    };
+
+    const pickWeaponCalc = (sk) => {
+      const req = Array.isArray(sk && sk.weaponReq) ? sk.weaponReq : [];
+      const hasMainCalc = Boolean(mainWep && mainWep.weaponCalc);
+      const hasOffCalc = Boolean(offWep && offWep.weaponCalc);
+      const mainMatches = hasMainCalc && (req.length === 0 || req.includes(mainWep.category));
+      const offMatches = hasOffCalc && (req.length === 0 || req.includes(offWep.category));
+
+      if (mainMatches && offMatches) {
+        const a = mainWep.weaponCalc;
+        const b = offWep.weaponCalc;
+        return {
+          physMin: (a.physMin + b.physMin) / 2,
+          physMax: (a.physMax + b.physMax) / 2,
+          fireMin: (a.fireMin + b.fireMin) / 2,
+          fireMax: (a.fireMax + b.fireMax) / 2,
+          coldMin: (a.coldMin + b.coldMin) / 2,
+          coldMax: (a.coldMax + b.coldMax) / 2,
+          lightMin: (a.lightMin + b.lightMin) / 2,
+          lightMax: (a.lightMax + b.lightMax) / 2,
+          chaosMin: (a.chaosMin + b.chaosMin) / 2,
+          chaosMax: (a.chaosMax + b.chaosMax) / 2,
+          aps: (a.aps + b.aps) / 2,
+          critChance: (a.critChance + b.critChance) / 2,
+        };
+      }
+      if (offMatches && !mainMatches) return offWep.weaponCalc;
+      if (hasMainCalc) return mainWep.weaponCalc;
+      if (hasOffCalc) return offWep.weaponCalc;
+      return defaultWepCalc;
     };
 
     // Skill DPS calculations
@@ -497,6 +531,7 @@
       let baseCrit = 7.0;
 
       if (isAttack && sk.attackData) {
+        const wepCalc = pickWeaponCalc(sk);
         const tRatio = Math.max(0, Math.min(1, (gEval.effectiveLevel - 1) / 19));
         const pct =
           sk.attackData.attackDamagePctAt1 +

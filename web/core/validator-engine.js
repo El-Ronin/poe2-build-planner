@@ -175,17 +175,19 @@
         }
       }
 
-      // Affix base legality
-      for (const mod of [...(spec.prefixes || []), ...(spec.suffixes || [])]) {
-        const af = catalog.getAffix(mod.statId);
-        if (af && Array.isArray(af.allowedCategories) && !af.allowedCategories.includes(res.category)) {
-          addIssue({
-            id: `item_illegal_affix_${slotId}_${mod.statId}`,
-            tab: "items",
-            slotId,
-            shortLabel: `Afijo ilegal`,
-            detail: `${label}: "${i18n.formatName(af, "dual")}" no puede salir en la categoría ${res.category}.`,
-          });
+      // Affix base legality (only magic/rare items carry crafted prefixes/suffixes)
+      if (spec.rarity !== "normal" && spec.rarity !== "unique") {
+        for (const mod of [...(spec.prefixes || []), ...(spec.suffixes || [])]) {
+          const af = catalog.getAffix(mod.statId);
+          if (af && Array.isArray(af.allowedCategories) && !af.allowedCategories.includes(res.category)) {
+            addIssue({
+              id: `item_illegal_affix_${slotId}_${mod.statId}`,
+              tab: "items",
+              slotId,
+              shortLabel: `Afijo ilegal`,
+              detail: `${label}: "${i18n.formatName(af, "dual")}" no puede salir en la categoría ${res.category}.`,
+            });
+          }
         }
       }
 
@@ -263,7 +265,7 @@
     if (treeJewelsCount > allocatedSockets) {
       addIssue({
         id: "jewel_sockets_over",
-        tab: "items",
+        tab: "tree",
         shortLabel: `Joyas ${treeJewelsCount}/${allocatedSockets}`,
         detail: `Tienes ${treeJewelsCount} Joya(s) configuradas pero solo ${allocatedSockets} hueco(s) de joya asignados en el Árbol.`,
       });
@@ -331,8 +333,10 @@
       });
     }
 
-    const wep1 = resolvedSlots.weapon1_main;
-    const wep2 = resolvedSlots.weapon2_main;
+    const wep1Main = resolvedSlots.weapon1_main;
+    const wep1Off = resolvedSlots.weapon1_off;
+    const wep2Main = resolvedSlots.weapon2_main;
+    const wep2Off = resolvedSlots.weapon2_off;
 
     for (const grpRes of gEval.groups) {
       const grp = grpRes.group;
@@ -384,21 +388,41 @@
         });
       }
 
-      // Weapon requirement check
+      // Weapon requirement check (inspect both main and offhand; for "both", OK if at least one set matches)
       if (Array.isArray(sk.weaponReq) && sk.weaponReq.length > 0 && grp.enabled !== false) {
-        const setsToCheck = grp.set === "both" ? ["1", "2"] : grp.set === "set2" ? ["2"] : ["1"];
-        for (const sNum of setsToCheck) {
-          const w = sNum === "2" ? wep2 : wep1;
-          // Only warn on Set II if Set II actually has a weapon configured or skill is explicitly bound to set2
-          if (sNum === "2" && grp.set === "both" && !w) continue;
-          const equippedCat = w ? w.category : null;
-          if (!equippedCat || !sk.weaponReq.includes(equippedCat)) {
+        const checkSet = (mainW, offW) => {
+          const cats = [];
+          if (mainW && mainW.category) cats.push(mainW.category);
+          if (offW && offW.category) cats.push(offW.category);
+          const ok = cats.some((c) => sk.weaponReq.includes(c));
+          return { ok, cats, hasAny: cats.length > 0 };
+        };
+        const s1 = checkSet(wep1Main, wep1Off);
+        const s2 = checkSet(wep2Main, wep2Off);
+
+        if (grp.set === "both") {
+          const setOk = s1.ok || s2.ok;
+          if (!setOk) {
+            const detailCats = s1.hasAny ? s1.cats.join(" / ") : s2.hasAny ? s2.cats.join(" / ") : "";
+            addIssue({
+              id: `gem_wep_${grp.uid}_s1`,
+              tab: "gems",
+              gemUid: grp.uid,
+              shortLabel: `Arma incompatible`,
+              detail: `${grpRes.displayName} no se puede usar en Set I ni Set II: requiere [${sk.weaponReq.join(" / ")}]${detailCats ? ` (equipado: ${detailCats})` : " (sin arma equipada)"}.`,
+            });
+          }
+        } else {
+          const sNum = grp.set === "set2" ? "2" : "1";
+          const stCheck = sNum === "2" ? s2 : s1;
+          if (!stCheck.ok) {
+            const eqLabel = stCheck.hasAny ? ` (equipado: ${stCheck.cats.join(" / ")})` : " (sin arma equipada)";
             addIssue({
               id: `gem_wep_${grp.uid}_s${sNum}`,
               tab: "gems",
               gemUid: grp.uid,
               shortLabel: `Arma Set ${sNum}`,
-              detail: `${grpRes.displayName} no se puede usar en Set ${sNum}: requiere [${sk.weaponReq.join(" / ")}]${equippedCat ? ` (equipado: ${equippedCat})` : " (sin arma equipada)"}.`,
+              detail: `${grpRes.displayName} no se puede usar en Set ${sNum}: requiere [${sk.weaponReq.join(" / ")}]${eqLabel}.`,
             });
           }
         }

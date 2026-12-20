@@ -48,15 +48,22 @@
 
   function resolveSpecificItem(slotData, catalog) {
     const spec = slotData && slotData.specific;
-    if (!spec || (!spec.baseId && !spec.uniqueId)) return null;
+    if (!spec) return null;
 
-    const uniqueDef = spec.rarity === "unique" && spec.uniqueId ? catalog.getUniqueItem(spec.uniqueId) : null;
-    const baseDef =
-      (uniqueDef && uniqueDef.baseId && catalog.getBaseItem(uniqueDef.baseId)) ||
-      (spec.baseId && catalog.getBaseItem(spec.baseId)) ||
-      null;
+    const isUnique = spec.rarity === "unique";
+    const isNormal = spec.rarity === "normal";
 
-    if (!baseDef && !uniqueDef) return null;
+    let uniqueDef = null;
+    let baseDef = null;
+
+    if (isUnique) {
+      uniqueDef = spec.uniqueId ? catalog.getUniqueItem(spec.uniqueId) : null;
+      if (!uniqueDef) return null;
+      baseDef = uniqueDef.baseId ? catalog.getBaseItem(uniqueDef.baseId) : null;
+    } else {
+      baseDef = spec.baseId ? catalog.getBaseItem(spec.baseId) : null;
+      if (!baseDef) return null;
+    }
 
     const category = (uniqueDef && uniqueDef.category) || (baseDef && baseDef.category) || "unknown";
     const reqLevel = (uniqueDef && uniqueDef.reqLevel) || (baseDef && baseDef.reqLevel) || 1;
@@ -72,8 +79,10 @@
     if (uniqueDef && Array.isArray(uniqueDef.mods)) {
       for (const m of uniqueDef.mods) allMods.push(Object.assign({ source: "unique" }, m));
     }
-    for (const m of spec.prefixes || []) allMods.push(Object.assign({ source: "prefix" }, m));
-    for (const m of spec.suffixes || []) allMods.push(Object.assign({ source: "suffix" }, m));
+    if (!isUnique && !isNormal) {
+      for (const m of spec.prefixes || []) allMods.push(Object.assign({ source: "prefix" }, m));
+      for (const m of spec.suffixes || []) allMods.push(Object.assign({ source: "suffix" }, m));
+    }
 
     const isWeapon = Boolean(baseDef && baseDef.slotGroup === "weapon");
     const runeMods = [];
