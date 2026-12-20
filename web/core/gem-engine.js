@@ -6,6 +6,46 @@
       ? require("./i18n")
       : global.Poe2I18n;
 
+  let gemFilter = null;
+  if (typeof module !== "undefined" && module.exports) {
+    try {
+      gemFilter = require("./gem-filter");
+    } catch (_) {
+      gemFilter = null;
+    }
+  } else if (global && global.Poe2GemFilter) {
+    gemFilter = global.Poe2GemFilter;
+  }
+
+  function buildGemMeta(def, isSupport) {
+    if (!def) {
+      return {
+        colors: [],
+        orbClass: "gem-orb",
+        attrLabel: "",
+        branchInfo: null,
+        damageTypes: [],
+      };
+    }
+    if (gemFilter) {
+      return {
+        colors: gemFilter.getGemColors(def),
+        orbClass: gemFilter.getGemOrbClass(def),
+        attrLabel: gemFilter.getGemAttrLabel(def, "dual"),
+        branchInfo: gemFilter.getGemBranchInfo(def, isSupport, "dual"),
+        damageTypes: gemFilter.getGemDamageTypes(def),
+      };
+    }
+    const c = def.color || "green";
+    return {
+      colors: [c],
+      orbClass: `gem-orb orb-${c}`,
+      attrLabel: "",
+      branchInfo: null,
+      damageTypes: [],
+    };
+  }
+
   function computeGemLevelRequirements(skillDef, effectiveLevel, isSupport = false) {
     const baseReq = Number(skillDef && skillDef.baseReqLevel) || 1;
     const lvl = Math.max(1, Number(effectiveLevel) || 1);
@@ -150,6 +190,7 @@
           }
         }
 
+        const supMeta = buildGemMeta(supDef, true);
         supportsEval.push({
           index: sIdx,
           id: sRef.id,
@@ -157,6 +198,11 @@
           overSocketLimit: sIdx >= maxSockets,
           supDef,
           compat,
+          colors: supMeta.colors,
+          orbClass: supMeta.orbClass,
+          attrLabel: supMeta.attrLabel,
+          branchInfo: supMeta.branchInfo,
+          damageTypes: supMeta.damageTypes,
         });
       }
 
@@ -178,6 +224,7 @@
         grp.enabled !== false &&
         (grp.set === "both" || grp.set === setMode);
 
+      const skillMeta = buildGemMeta(skillDef, false);
       evaluatedGroups.push({
         index: idx,
         group: grp,
@@ -191,6 +238,11 @@
         activeInSet,
         supportsEval,
         enabledSupports,
+        colors: skillMeta.colors,
+        orbClass: skillMeta.orbClass,
+        attrLabel: skillMeta.attrLabel,
+        branchInfo: skillMeta.branchInfo,
+        damageTypes: skillMeta.damageTypes,
       });
     }
 
