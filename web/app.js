@@ -144,6 +144,9 @@
       this.masteryNeighbors = new Map();
       this.classStartByIndex = new Map();
       this.ascStartByAscId = new Map();
+      this.drawableNodeIds = [];
+      this.masteryNodeIds = [];
+      this.stateRev = 0;
 
       this._buildGraph();
 
@@ -174,9 +177,16 @@
       this.setClass(1, "Witch1", true);
     }
 
+    bumpRev() {
+      this.stateRev = (this.stateRev || 0) + 1;
+      return this.stateRev;
+    }
+
     _buildGraph() {
       const nodes = this.nodes;
       const edgeMap = new Map();
+      this.drawableNodeIds = [];
+      this.masteryNodeIds = [];
 
       for (const nid of Object.keys(nodes)) {
         if (nid === "root") continue;
@@ -190,9 +200,11 @@
           this.ascStartByAscId.set(n.ascendancyId, nid);
         }
         if (n.isMastery) {
+          this.masteryNodeIds.push(nid);
           this.masteryNeighbors.set(nid, new Set([...(n.in || []), ...(n.out || [])].map(String)));
           continue;
         }
+        this.drawableNodeIds.push(nid);
         this.adj.set(nid, new Set());
       }
 
@@ -787,6 +799,7 @@
         newlyAllocated.push(id);
       }
 
+      this.bumpRev();
       return { ok: true, allocated: newlyAllocated, mode: info.mode, cost: info.cost };
     }
 
@@ -969,11 +982,13 @@
           }
         }
       }
+      this.bumpRev();
     }
 
     setAttributeChoice(nid, overrideId) {
       if (!this.nodes[nid] || !this.nodes[nid].isGenericAttribute) return;
       this.state.attrChoices[nid] = String(overrideId);
+      this.bumpRev();
     }
 
     setVariantChoice(nid, effectId) {
@@ -988,9 +1003,11 @@
       }
       if (this.state.anointedNodeId === nid) {
         this.state.anointedNodeId = null;
+        this.bumpRev();
         return { ok: true, anointed: null };
       }
       this.state.anointedNodeId = nid;
+      this.bumpRev();
       return { ok: true, anointed: nid };
     }
 
@@ -1593,8 +1610,46 @@
       this.searchMatches = new Set();
       this.needsRender = true;
       this._bgPattern = null;
+      this._cacheMeta = null;
+      this._cachedUnlockIds = null;
+      this._cachedOneStepReachable = null;
 
       this._resize();
+    }
+
+    _isCacheValid() {
+      const st = this.engine.state;
+      const c = this._cacheMeta;
+      return (
+        c !== null &&
+        c.rev === (this.engine.stateRev || 0) &&
+        c.classIndex === st.classIndex &&
+        c.ascendancyId === st.ascendancyId &&
+        c.mainSize === st.mainAllocated.size &&
+        c.set1Size === st.set1Allocated.size &&
+        c.set2Size === st.set2Allocated.size &&
+        c.ascSize === st.ascAllocated.size &&
+        c.showHidden === st.showHiddenNodes
+      );
+    }
+
+    _getCachedUnlockIds() {
+      if (!this._isCacheValid() || !this._cachedUnlockIds) {
+        const st = this.engine.state;
+        this._cacheMeta = {
+          rev: this.engine.stateRev || 0,
+          classIndex: st.classIndex,
+          ascendancyId: st.ascendancyId,
+          mainSize: st.mainAllocated.size,
+          set1Size: st.set1Allocated.size,
+          set2Size: st.set2Allocated.size,
+          ascSize: st.ascAllocated.size,
+          showHidden: st.showHiddenNodes,
+        };
+        this._cachedUnlockIds = this.engine.getActiveUnlockIds();
+        this._cachedOneStepReachable = null;
+      }
+      return this._cachedUnlockIds;
     }
 
     _resize() {
@@ -1645,13 +1700,13 @@
 
     hitTest(sx, sy) {
       const wp = this.screenToWorld(sx, sy);
-      const unlockIds = this.engine.getActiveUnlockIds();
+      const unlockIds = this._getCachedUnlockIds();
       let bestId = null;
       let bestDist = Infinity;
 
-      for (const nid of Object.keys(this.engine.nodes)) {
+      for (const nid of this.engine.drawableNodeIds) {
         const n = this.engine.nodes[nid];
-        if (!n || n.isMastery || nid === "root") continue;
+        if (!n) continue;
         if (!this.engine.isNodeInCurrentTree(nid)) continue;
         if (!this.engine.state.showHiddenNodes && !this.engine.isNodeUnlocked(nid, unlockIds)) continue;
         const pos = this.engine.getNodeWorldPos(nid);
@@ -1706,7 +1761,7 @@
       const minY = this.cam.y - halfH;
       const maxY = this.cam.y + halfH;
 
-      const unlockIds = this.engine.getActiveUnlockIds();
+      const unlockIds = this._getCachedUnlockIds();
       const baseAscId = this.engine.getBaseAscId();
       const ascOffset = this.engine.getAscOffset();
 
@@ -1715,9 +1770,9 @@
 
       // 3. Mastery Background Effects (behind lines, cull if very zoomed out)
       if (this.cam.zoom >= 0.03) {
-        for (const nid of Object.keys(this.engine.nodes)) {
+        for (const nid of this.engine.masteryNodeIds) {
           const n = this.engine.nodes[nid];
-          if (!n || !n.isMastery || !n.activeEffectImage) continue;
+          if (!n || !n.activeEffectImage) continue;
           if (!this.engine.isNodeInCurrentTree(nid)) continue;
           if (!this.engine.state.showHiddenNodes && !this.engine.isNodeUnlocked(nid, unlockIds)) continue;
           const pos = this.engine.getNodeWorldPos(nid);
@@ -1837,9 +1892,9 @@
       const oneStepReachable = this._getOneStepReachableSet(unlockIds);
       const searchActive = this.searchMatches.size > 0;
 
-      for (const nid of Object.keys(this.engine.nodes)) {
+      for (const nid of this.engine.drawableNodeIds) {
         const baseNode = this.engine.nodes[nid];
-        if (!baseNode || baseNode.isMastery || nid === "root") continue;
+        if (!baseNode) continue;
         if (!this.engine.isNodeInCurrentTree(nid)) continue;
         const unlocked = this.engine.isNodeUnlocked(nid, unlockIds);
         if (!this.engine.state.showHiddenNodes && !unlocked) continue;
@@ -2040,6 +2095,10 @@
     }
 
     _getOneStepReachableSet(unlockIds) {
+      if (this._isCacheValid() && this._cachedOneStepReachable) {
+        return this._cachedOneStepReachable;
+      }
+      const ids = unlockIds || this._getCachedUnlockIds();
       const reachable = new Set();
       const allAlloc = [
         ...this.engine.state.mainAllocated,
@@ -2051,11 +2110,12 @@
         const nbrs = this.engine.adj.get(id);
         if (!nbrs) continue;
         for (const nb of nbrs) {
-          if (!this.engine.getAllocationState(nb) && this.engine.isNodeUnlocked(nb, unlockIds)) {
+          if (!this.engine.getAllocationState(nb) && this.engine.isNodeUnlocked(nb, ids)) {
             reachable.add(nb);
           }
         }
       }
+      this._cachedOneStepReachable = reachable;
       return reachable;
     }
   }
@@ -2170,6 +2230,7 @@
     }
 
     function saveSession() {
+      if (global.__poe2V2Managed) return;
       try {
         localStorage.setItem("poe2_planner_autosave_v1", engine.encodeBuild());
       } catch (_) {}
@@ -2244,7 +2305,10 @@
     }
 
     document.querySelectorAll(".nav-tab").forEach((btn) => {
-      btn.addEventListener("click", () => switchView(btn.dataset.view));
+      btn.addEventListener("click", () => {
+        if (global.__poe2V2Managed) return;
+        switchView(btn.dataset.view);
+      });
     });
     const goFullStatsBtn = document.getElementById("goFullStatsBtn");
     if (goFullStatsBtn) goFullStatsBtn.addEventListener("click", () => switchView("stats"));
@@ -2324,9 +2388,15 @@
     document.getElementById("centerAscBtn").addEventListener("click", () => renderer.centerOn(0, 0, 0.22));
     document.getElementById("fitTreeBtn").addEventListener("click", () => renderer.fitWholeTree());
     document.getElementById("resetTreeBtn").addEventListener("click", () => {
+      const canEdit = typeof global.Poe2Planner.canEdit === "function" ? global.Poe2Planner.canEdit() : true;
+      if (!canEdit) {
+        showToast("🔒 Modo Solo Lectura activo — cambia a Edición para modificar nodos.");
+        return;
+      }
       engine.resetTree();
       showToast("Árbol reiniciado.");
       refreshAll();
+      if (typeof global.Poe2Planner.onTreeMutated === "function") global.Poe2Planner.onTreeMutated();
     });
 
     drawerToggleBtn.addEventListener("click", () => {
@@ -2460,9 +2530,16 @@
         btn.className = "attr-choice-btn";
         btn.innerHTML = `<span class="${opt.cls}">${escapeHtml(opt.label)}</span>`;
         btn.addEventListener("click", () => {
+          const canEdit = typeof global.Poe2Planner.canEdit === "function" ? global.Poe2Planner.canEdit() : true;
+          if (!canEdit) {
+            attrPopover.classList.add("hidden");
+            showToast("🔒 Modo Solo Lectura activo — cambia a Edición para modificar nodos.");
+            return;
+          }
           engine.setAttributeChoice(nid, opt.id);
           attrPopover.classList.add("hidden");
           refreshAll();
+          if (typeof global.Poe2Planner.onTreeMutated === "function") global.Poe2Planner.onTreeMutated();
         });
         attrPopover.appendChild(btn);
       }
@@ -2493,10 +2570,17 @@
             : "";
         card.innerHTML = `<div>${statsTxt}</div>${skillTxt}`;
         card.addEventListener("click", () => {
+          const canEdit = typeof global.Poe2Planner.canEdit === "function" ? global.Poe2Planner.canEdit() : true;
+          if (!canEdit) {
+            variantModal.classList.add("hidden");
+            showToast("🔒 Modo Solo Lectura activo — cambia a Edición para modificar nodos.");
+            return;
+          }
           engine.setVariantChoice(nid, ve.effect);
           variantModal.classList.add("hidden");
           runSearch();
           refreshAll();
+          if (typeof global.Poe2Planner.onTreeMutated === "function") global.Poe2Planner.onTreeMutated();
         });
         list.appendChild(card);
       }
@@ -2510,41 +2594,91 @@
     // ==========================================================================
     // CANVAS POINTER & WHEEL INTERACTIONS
     // ==========================================================================
-    let isDragging = false;
+    const DRAG_THRESHOLD_PX = 5;
+    let activePointerId = null;
+    let isPointerDown = false;
+    let isPanning = false;
     let dragStart = { x: 0, y: 0 };
     let camStart = { x: 0, y: 0 };
     let movedDist = 0;
 
-    canvas.addEventListener("mousedown", (e) => {
-      attrPopover.classList.add("hidden");
-      if (e.button === 0 || e.button === 1) {
-        isDragging = true;
-        movedDist = 0;
-        dragStart = { x: e.clientX, y: e.clientY };
-        camStart = { x: renderer.cam.x, y: renderer.cam.y };
-        canvas.classList.add("dragging");
+    function isTreeViewActive() {
+      const treePane = document.getElementById("view-tree");
+      return treePane ? treePane.classList.contains("active") : currentView === "tree";
+    }
+
+    function stopPanning() {
+      if (activePointerId !== null) {
+        try {
+          if (typeof canvas.hasPointerCapture === "function" && canvas.hasPointerCapture(activePointerId)) {
+            canvas.releasePointerCapture(activePointerId);
+          } else if (typeof canvas.releasePointerCapture === "function") {
+            canvas.releasePointerCapture(activePointerId);
+          }
+        } catch (_) {}
       }
+      activePointerId = null;
+      isPointerDown = false;
+      isPanning = false;
+      movedDist = 0;
+      canvas.classList.remove("dragging");
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      attrPopover.classList.add("hidden");
+      if (e.button !== 0 && e.button !== 1) return;
+      if (e.button === 1) e.preventDefault();
+      stopPanning();
+      dragStart = { x: e.clientX, y: e.clientY };
+      camStart = { x: renderer.cam.x, y: renderer.cam.y };
+      activePointerId = e.pointerId;
+      isPointerDown = true;
+      isPanning = false;
+      movedDist = 0;
+      try {
+        if (typeof canvas.setPointerCapture === "function") {
+          canvas.setPointerCapture(e.pointerId);
+        }
+      } catch (_) {}
     });
 
-    window.addEventListener("mousemove", (e) => {
-      if (isDragging) {
+    window.addEventListener("pointermove", (e) => {
+      if (isPointerDown && (e.buttons & 5) === 0) {
+        stopPanning();
+        return;
+      }
+
+      if (isPointerDown) {
+        if (activePointerId !== null && e.pointerId !== activePointerId) return;
         const dx = e.clientX - dragStart.x;
         const dy = e.clientY - dragStart.y;
         movedDist = Math.hypot(dx, dy);
-        if (movedDist > 4) {
+        if (isPanning || movedDist > DRAG_THRESHOLD_PX) {
+          isPanning = true;
+          canvas.classList.add("dragging");
+          nodeTooltip.classList.add("hidden");
           renderer.cam.x = camStart.x - dx / renderer.cam.zoom;
           renderer.cam.y = camStart.y - dy / renderer.cam.zoom;
           renderer.needsRender = true;
-          nodeTooltip.classList.add("hidden");
         }
         return;
       }
 
-      if (currentView !== "tree") return;
+      if (!isTreeViewActive()) return;
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) return;
+      if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) {
+        if (renderer.hoverNodeId !== null) {
+          renderer.hoverNodeId = null;
+          renderer.hoverPath = null;
+          renderer.hoverRefund = null;
+          renderer.needsRender = true;
+        }
+        canvas.classList.remove("pointer");
+        nodeTooltip.classList.add("hidden");
+        return;
+      }
 
       const hit = renderer.hitTest(sx, sy);
       if (hit !== renderer.hoverNodeId) {
@@ -2574,11 +2708,13 @@
       }
     });
 
-    window.addEventListener("mouseup", (e) => {
-      if (!isDragging) return;
-      isDragging = false;
-      canvas.classList.remove("dragging");
-      if (movedDist > 6 || e.button !== 0 || currentView !== "tree") return;
+    window.addEventListener("pointerup", (e) => {
+      if (!isPointerDown) return;
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      const wasShortLeftClick = !isPanning && movedDist <= DRAG_THRESHOLD_PX && e.button === 0;
+      stopPanning();
+
+      if (!wasShortLeftClick || !isTreeViewActive()) return;
 
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
@@ -2586,10 +2722,22 @@
       const hit = renderer.hitTest(sx, sy);
       if (!hit) return;
 
-      if (engine.state.activeMode === "anoint" && !engine.nodes[hit].ascendancyId) {
+      const targetNode = engine.nodes[hit];
+      const canEdit = typeof global.Poe2Planner.canEdit === "function" ? global.Poe2Planner.canEdit() : true;
+      if (!canEdit) {
+        if (targetNode && targetNode.isJewelSocket && typeof global.Poe2Planner.onJewelSocketClick === "function") {
+          global.Poe2Planner.onJewelSocketClick(hit);
+        } else {
+          showToast("🔒 Modo Solo Lectura activo — cambia a Edición para modificar nodos.");
+        }
+        return;
+      }
+
+      if (engine.state.activeMode === "anoint" && targetNode && !targetNode.ascendancyId) {
         const res = engine.toggleAnoint(hit);
-        showToast(res.ok ? (res.anointed ? `Instilado: ${engine.nodes[hit].name}` : "Instilado retirado.") : res.reason);
+        showToast(res.ok ? (res.anointed ? `Instilado: ${targetNode.name}` : "Instilado retirado.") : res.reason);
         refreshAll();
+        if (typeof global.Poe2Planner.onTreeMutated === "function") global.Poe2Planner.onTreeMutated();
         return;
       }
 
@@ -2600,6 +2748,7 @@
         else {
           renderer.hoverRefund = null;
           refreshAll();
+          if (typeof global.Poe2Planner.onTreeMutated === "function") global.Poe2Planner.onTreeMutated();
         }
         return;
       }
@@ -2610,7 +2759,6 @@
         return;
       }
 
-      const targetNode = engine.nodes[hit];
       if (targetNode && targetNode.isGenericAttribute && engine.state.autoAttr === "ask") {
         openAttrPopover(hit, e.clientX, e.clientY);
       } else if (targetNode && targetNode.isMultipleChoiceVariant && (targetNode.variantEffects || []).length > 0) {
@@ -2619,7 +2767,14 @@
 
       renderer.hoverPath = null;
       refreshAll();
+      if (typeof global.Poe2Planner.onTreeMutated === "function") global.Poe2Planner.onTreeMutated();
     });
+
+    canvas.addEventListener("pointercancel", stopPanning);
+    window.addEventListener("pointercancel", stopPanning);
+    canvas.addEventListener("lostpointercapture", stopPanning);
+    window.addEventListener("blur", stopPanning);
+    document.addEventListener("visibilitychange", stopPanning);
 
     canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault();
@@ -2627,6 +2782,17 @@
       const hit = renderer.hitTest(e.clientX - rect.left, e.clientY - rect.top);
       if (!hit) return;
       const n = engine.nodes[hit];
+      if (!n) return;
+      const alloc = engine.getAllocationState(hit);
+      if (alloc && n.isJewelSocket && typeof global.Poe2Planner.onJewelSocketClick === "function") {
+        global.Poe2Planner.onJewelSocketClick(hit);
+        return;
+      }
+      const canEdit = typeof global.Poe2Planner.canEdit === "function" ? global.Poe2Planner.canEdit() : true;
+      if (!canEdit) {
+        showToast("🔒 Modo Solo Lectura activo — cambia a Edición para modificar nodos.");
+        return;
+      }
       if (n.isGenericAttribute) {
         openAttrPopover(hit, e.clientX, e.clientY);
       } else if (n.isMultipleChoiceVariant) {
@@ -2635,6 +2801,9 @@
         const res = engine.toggleAnoint(hit);
         showToast(res.ok ? (res.anointed ? `Instilado en Amuleto: ${n.name}` : "Instilado retirado.") : res.reason);
         refreshAll();
+        if (res.ok && typeof global.Poe2Planner.onTreeMutated === "function") {
+          global.Poe2Planner.onTreeMutated();
+        }
       }
     });
 
@@ -2664,7 +2833,7 @@
       const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        switchView("tree");
+        if (!global.__poe2V2Managed) switchView("tree");
         searchInput.focus();
         searchInput.select();
         return;
@@ -2672,12 +2841,12 @@
       if (typing) return;
       if (e.key === "/") {
         e.preventDefault();
-        switchView("tree");
+        if (!global.__poe2V2Managed) switchView("tree");
         searchInput.focus();
-      } else if (e.key === "1") switchView("tree");
-      else if (e.key === "2") switchView("stats");
-      else if (e.key === "3") switchView("export");
-      else if (e.key.toLowerCase() === "r" && currentView === "tree") renderer.centerOnClassStart();
+      } else if (!global.__poe2V2Managed && e.key === "1") switchView("tree");
+      else if (!global.__poe2V2Managed && e.key === "2") switchView("stats");
+      else if (!global.__poe2V2Managed && e.key === "3") switchView("export");
+      else if (e.key.toLowerCase() === "r" && isTreeViewActive()) renderer.centerOnClassStart();
     });
 
     // ==========================================================================
@@ -2717,7 +2886,13 @@
     function jumpToNode(nid) {
       const pos = engine.getNodeWorldPos(nid);
       if (!pos) return;
-      switchView("tree");
+      if (global.__poe2V2Managed) {
+        const treeTab = document.querySelector('.nav-tab[data-view="tree"]');
+        if (treeTab) treeTab.click();
+        else switchView("tree");
+      } else {
+        switchView("tree");
+      }
       renderer.centerOn(pos.x, pos.y, 0.25);
       renderer.hoverNodeId = nid;
       renderer.needsRender = true;
@@ -2993,9 +3168,10 @@
     document.getElementById("copyAiPromptBtn").addEventListener("click", () =>
       copyToClipboard(aiPromptOutput.value, "Prompt completo para IA copiado al portapapeles.")
     );
-    document.getElementById("copyStatsOnlyBtn").addEventListener("click", () =>
-      copyToClipboard(engine.generateStatsText("set1"), "Resumen de estadísticas copiado.")
-    );
+    document.getElementById("copyStatsOnlyBtn").addEventListener("click", () => {
+      if (global.__poe2V2Managed) return;
+      copyToClipboard(engine.generateStatsText("set1"), "Resumen de estadísticas copiado.");
+    });
     document.getElementById("copyCodeBtn").addEventListener("click", () =>
       copyToClipboard(shareCodeInput.value, "Código de build copiado.")
     );
@@ -3005,6 +3181,7 @@
     });
 
     document.getElementById("importCodeBtn").addEventListener("click", () => {
+      if (global.__poe2V2Managed) return;
       const val = document.getElementById("importCodeInput").value;
       try {
         engine.decodeBuild(val);
@@ -3029,11 +3206,13 @@
     }
 
     document.getElementById("downloadMdBtn").addEventListener("click", () => {
+      if (global.__poe2V2Managed) return;
       const slug = (engine.state.buildName || engine.getActiveClass().name).toLowerCase().replace(/[^a-z0-9]+/g, "-");
       downloadFile(`poe2-build-${slug}.md`, aiPromptOutput.value, "text/markdown;charset=utf-8");
     });
 
     document.getElementById("downloadJsonBtn").addEventListener("click", () => {
+      if (global.__poe2V2Managed) return;
       const slug = (engine.state.buildName || engine.getActiveClass().name).toLowerCase().replace(/[^a-z0-9]+/g, "-");
       const out = {
         code: engine.encodeBuild(),
@@ -3081,8 +3260,14 @@
       showToast(`Build "${name}" guardada.`);
     }
 
-    document.getElementById("saveBuildBtn").addEventListener("click", () => saveCurrentBuild(false));
-    document.getElementById("saveBuildCopyBtn").addEventListener("click", () => saveCurrentBuild(true));
+    document.getElementById("saveBuildBtn").addEventListener("click", () => {
+      if (global.__poe2V2Managed) return;
+      saveCurrentBuild(false);
+    });
+    document.getElementById("saveBuildCopyBtn").addEventListener("click", () => {
+      if (global.__poe2V2Managed) return;
+      saveCurrentBuild(true);
+    });
 
     function renderSavedBuilds() {
       const container = document.getElementById("savedBuildsList");
@@ -3155,6 +3340,7 @@
       renderStatsView,
       renderQuickDrawer,
       refreshAll,
+      jumpToNode,
     };
 
     populateClassSelect();
