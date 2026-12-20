@@ -14,12 +14,15 @@ const treeData = JSON.parse(
 const { PlannerEngine } = require(path.join(rootDir, "web", "app.js"));
 const seedCatalog = require(path.join(rootDir, "web", "data", "poe2-seed-catalog.js"));
 const { CatalogManager } = require(path.join(rootDir, "web", "core", "catalog-manager.js"));
+const itemEngine = require(path.join(rootDir, "web", "core", "item-engine.js"));
+const gemFilter = require(path.join(rootDir, "web", "core", "gem-filter.js"));
 const codec = require(path.join(rootDir, "web", "core", "codec-v2.js"));
 const calcEngine = require(path.join(rootDir, "web", "core", "calc-engine.js"));
 const validator = require(path.join(rootDir, "web", "core", "validator-engine.js"));
 const { BuildPlannerAPI } = require(path.join(rootDir, "web", "core", "build-api.js"));
 const { DesktopStorage } = require(path.join(rootDir, "desktop", "storage.js"));
 const { assertAllowedGggUrl } = require(path.join(rootDir, "desktop", "updater", "ggg-client.js"));
+const { assertAllowedRepoUrl, compareSemver } = require(path.join(rootDir, "desktop", "updater", "app-updater.js"));
 const { parsePatchNotesHtml, detectBuildImpact } = require(path.join(rootDir, "desktop", "updater", "patch-parser.js"));
 
 function run() {
@@ -178,6 +181,221 @@ function run() {
   assert.ok(dirtyCatalog.supportGems.every((s) => typeof s.color === "string" && s.color.length > 0), "Every support gem must have color");
   const newBase = dirtyCatalog.getBaseItem("ggg_weapon_test_dagger");
   assert.strictEqual(newBase.category, "dagger", "Phantom Kris should infer dagger category");
+
+  // 8. Complete PoE 2 Catalog (Campaign armours, Charms, Affixes, Uniques, Runes, Requirements, Sorting)
+  console.log("8. Testing complete PoE 2 catalog coverage, requirements, sorting, and runes...");
+  for (const armourSlot of ["helmet", "body", "gloves", "boots"]) {
+    const bases = catalog.getBasesForSlot(armourSlot);
+    assert.ok(bases.length >= 24, `Expected >= 24 bases for ${armourSlot}, got ${bases.length}`);
+    assert.ok(bases.some((b) => b.reqLevel < 20), `Expected reqLevel < 20 base for ${armourSlot}`);
+    assert.ok(bases.some((b) => b.reqLevel >= 20 && b.reqLevel <= 60), `Expected 20 <= reqLevel <= 60 base for ${armourSlot}`);
+    assert.ok(bases.some((b) => b.reqLevel < 70), `Expected reqLevel < 70 base for ${armourSlot}`);
+  }
+
+  const charmBases = catalog.baseItems.filter((b) => b.category === "charm");
+  assert.strictEqual(charmBases.length, 12, `Expected all 12 charm bases, got ${charmBases.length}`);
+  for (const cat of ["life_flask", "mana_flask", "charm"]) {
+    assert.ok(catalog.getLegalAffixes(cat, "prefix").length > 0, `Expected legal prefix affixes for ${cat}`);
+    assert.ok(catalog.getLegalAffixes(cat, "suffix").length > 0, `Expected legal suffix affixes for ${cat}`);
+  }
+
+  for (const meta of itemEngine.SLOT_META) {
+    const slotBases = catalog.getBasesForSlot(meta.id);
+    const slotUniques = catalog.getUniquesForSlot(meta.id);
+    assert.ok(slotBases.length > 0, `Expected non-empty bases for slot ${meta.id}`);
+    assert.ok(slotUniques.length > 0, `Expected non-empty uniques for slot ${meta.id}`);
+    for (let i = 1; i < slotBases.length; i++) {
+      assert.ok(
+        (Number(slotBases[i].reqLevel) || 1) >= (Number(slotBases[i - 1].reqLevel) || 1),
+        `Bases for slot ${meta.id} not sorted ascending by reqLevel`
+      );
+    }
+    for (let i = 1; i < slotUniques.length; i++) {
+      assert.ok(
+        (Number(slotUniques[i].reqLevel) || 1) >= (Number(slotUniques[i - 1].reqLevel) || 1),
+        `Uniques for slot ${meta.id} not sorted ascending by reqLevel`
+      );
+    }
+  }
+
+  const sampleBase = catalog.getBaseItem("expert_poignard");
+  const sampleUnique = catalog.getUniqueItem("plaguefinger");
+  const baseLabelDual = catalog.formatItemOptionLabel(sampleBase, "dual");
+  const uniqueLabelDual = catalog.formatItemOptionLabel(sampleUnique, "dual");
+  for (const [label, item] of [[baseLabelDual, sampleBase], [uniqueLabelDual, sampleUnique]]) {
+    assert.ok(label.includes(`Nvl ${item.reqLevel}`), `Expected level in dual label: ${label}`);
+    assert.ok(label.includes(`Fue ${item.reqStr || 0}`), `Expected Fue in dual label: ${label}`);
+    assert.ok(label.includes(`Des ${item.reqDex || 0}`), `Expected Des in dual label: ${label}`);
+    assert.ok(label.includes(`Int ${item.reqInt || 0}`), `Expected Int in dual label: ${label}`);
+  }
+  const baseLabelEn = catalog.formatItemOptionLabel(sampleBase, "en");
+  assert.ok(baseLabelEn.includes(`Lvl ${sampleBase.reqLevel}`) && baseLabelEn.includes("STR") && baseLabelEn.includes("DEX") && baseLabelEn.includes("INT"), `Expected EN reqs in label: ${baseLabelEn}`);
+
+  const bodyBase = catalog.getBaseItem("expert_body_ev_es");
+  const weaponRunes = catalog.getRunesForSlot("weapon1_main", sampleBase);
+  const bodyRunes = catalog.getRunesForSlot("body", bodyBase);
+  assert.ok(weaponRunes.length >= 20, `Expected >= 20 weapon runes/soul cores, got ${weaponRunes.length}`);
+  assert.ok(bodyRunes.length >= 20, `Expected >= 20 armour runes/soul cores, got ${bodyRunes.length}`);
+  const standardRuneCount = weaponRunes.filter((r) => r.kind === "rune").length;
+  const soulCoreCount = weaponRunes.filter((r) => r.kind === "soul_core").length;
+  assert.strictEqual(standardRuneCount, 10, `Expected 10 standard runes, got ${standardRuneCount}`);
+  assert.strictEqual(soulCoreCount, 15, `Expected 15 soul cores, got ${soulCoreCount}`);
+  const ironRune = catalog.getRune("iron_rune");
+  const runeWepLabel = catalog.formatRuneOptionLabel(ironRune, true, "dual");
+  const runeArmLabel = catalog.formatRuneOptionLabel(ironRune, false, "dual");
+  assert.notStrictEqual(runeWepLabel, runeArmLabel, "Rune option label must differ for weapon vs armour");
+  assert.ok(runeWepLabel.includes("Daño Físico") && runeArmLabel.includes("Armadura/Evasión/ES"));
+
+  // 9. Strict Rarity Filtering & Mixed Weapon Sets (Dual/Offhand)
+  console.log("9. Testing strict rarity filtering and mixed weapon sets...");
+  const staleUnique = itemEngine.resolveSpecificItem(
+    { specific: { rarity: "unique", baseId: "expert_poignard", uniqueId: null, prefixes: [{ statId: "local_phys_pct", val: 100 }] } },
+    catalog
+  );
+  assert.strictEqual(staleUnique, null, "Unique without uniqueId must return null (no stale baseId fallback)");
+
+  const cleanUnique = itemEngine.resolveSpecificItem(
+    { specific: { rarity: "unique", uniqueId: "plaguefinger", prefixes: [{ statId: "flat_life", val: 999 }] } },
+    catalog
+  );
+  assert.ok(cleanUnique && cleanUnique.uniqueDef.id === "plaguefinger", "Expected plaguefinger resolved");
+  assert.ok(
+    !cleanUnique.combinedMods.some((m) => m.statId === "flat_life" && m.val === 999),
+    "Unique must ignore rare prefixes"
+  );
+
+  const cleanNormal = itemEngine.resolveSpecificItem(
+    {
+      specific: {
+        rarity: "normal",
+        baseId: "glass_shank",
+        prefixes: [{ statId: "local_phys_pct", val: 100 }],
+        suffixes: [{ statId: "str", val: 30 }],
+      },
+    },
+    catalog
+  );
+  assert.ok(cleanNormal && cleanNormal.baseDef.id === "glass_shank", "Expected glass_shank resolved");
+  assert.ok(
+    !cleanNormal.combinedMods.some((m) => m.statId === "local_phys_pct" && m.val === 100),
+    "Normal item must ignore prefixes"
+  );
+  assert.ok(
+    !cleanNormal.combinedMods.some((m) => m.statId === "str" && m.val === 30),
+    "Normal item must ignore suffixes"
+  );
+
+  // Mixed weapon set: Sceptre main + Dagger offhand
+  const mixedBuild = api.createBuild("Mixed Set Test");
+  const mst = mixedBuild.stages[0];
+  mst.l = 80;
+  mst.tree = { c: 4, a: "Shadow1", m: ["44683"], s1: [], s2: [], as: ["5162"], ac: {}, vc: {}, an: null };
+  api.setSlotSpecificItem(mst, "weapon1_main", { rarity: "rare", baseId: "rattling_sceptre" });
+  api.setSlotSpecificItem(mst, "weapon1_off", { rarity: "rare", baseId: "expert_poignard", prefixes: [{ statId: "local_phys_pct", val: 100 }] });
+  api.addSkillGroup(mst, { skillId: "viper_strike", lvl: 20, qual: 20, sockets: 5, set: "set1" });
+  const evMixed = api.evaluateStage(mixedBuild, 0, "set1");
+  assert.strictEqual(
+    evMixed.validation.issues.filter((i) => i.id.startsWith("gem_wep_")).length,
+    0,
+    "Sceptre main + Dagger offhand should satisfy viper_strike weaponReq"
+  );
+
+  // Compare against unarmed (sceptre-only, no dagger) to verify offhand dagger is used for DPS
+  const unarmedBuild = api.createBuild("Unarmed Sceptre Test");
+  const ust = unarmedBuild.stages[0];
+  ust.l = 80;
+  ust.tree = { c: 4, a: "Shadow1", m: ["44683"], s1: [], s2: [], as: ["5162"], ac: {}, vc: {}, an: null };
+  api.setSlotSpecificItem(ust, "weapon1_main", { rarity: "rare", baseId: "rattling_sceptre" });
+  api.addSkillGroup(ust, { skillId: "viper_strike", lvl: 20, qual: 20, sockets: 5, set: "set1" });
+  const evUnarmed = api.evaluateStage(unarmedBuild, 0, "set1");
+  assert.ok(
+    evMixed.calc.mainSkillDps.totalDps > evUnarmed.calc.mainSkillDps.totalDps * 10,
+    `Expected offhand dagger DPS (${evMixed.calc.mainSkillDps.totalDps}) to far exceed unarmed fallback (${evUnarmed.calc.mainSkillDps.totalDps})`
+  );
+
+  // Auto weapon set swap: Bow in Set I + Dagger in Set II with viper_strike (set: "both")
+  const swapBuild = api.createBuild("Auto Swap Test");
+  const swst = swapBuild.stages[0];
+  swst.l = 80;
+  swst.tree = { c: 4, a: "Shadow1", m: ["44683"], s1: [], s2: [], as: ["5162"], ac: {}, vc: {}, an: null };
+  api.setSlotSpecificItem(swst, "weapon1_main", { rarity: "rare", baseId: "expert_dualstring_bow" });
+  api.setSlotSpecificItem(swst, "weapon2_main", { rarity: "rare", baseId: "expert_poignard" });
+  api.addSkillGroup(swst, { skillId: "viper_strike", lvl: 20, qual: 20, sockets: 5, set: "both" });
+  const evSwap = api.evaluateStage(swapBuild, 0, "set1");
+  assert.strictEqual(
+    evSwap.validation.issues.filter((i) => i.id.startsWith("gem_wep_")).length,
+    0,
+    "Bow Set I + Dagger Set II with set='both' should auto-swap with no gem_wep_ issue"
+  );
+
+  // 10. Regression — exportMarkdownGuide preserves activeStage tree
+  console.log("10. Testing exportMarkdownGuide preserves activeStage tree...");
+  const sombraExport = codec.createDefaultSombraBuild();
+  sombraExport.activeStage = 0;
+  api.applyStageTreeToEngine(sombraExport.stages[0]);
+  const stage0Level = treeEngine.state.level;
+  const stage0MainSize = treeEngine.state.mainAllocated.size;
+  assert.ok(sombraExport.stages[1].l !== stage0Level, "Stage 0 and Stage 1 should have distinct levels");
+  const mdGuide = api.exportMarkdownGuide(sombraExport, "dual");
+  assert.ok(mdGuide.length > 100, "Expected non-empty markdown guide");
+  assert.strictEqual(treeEngine.state.level, stage0Level, "exportMarkdownGuide must preserve Stage 0 level");
+  assert.strictEqual(treeEngine.state.mainAllocated.size, stage0MainSize, "exportMarkdownGuide must preserve Stage 0 mainAllocated size");
+
+  // 11. Poe2GemFilter & Poe2I18n Fuzzy Search
+  console.log("11. Testing Poe2GemFilter hybrid orbs, branches, labels, and fuzzy search...");
+  const viperGem = catalog.getSkill("viper_strike");
+  const sparkGem = catalog.getSkill("spark");
+  const spiritGem = catalog.getSkill("herald_of_plague");
+  const supportGem = catalog.getSupport("deadly_poison_2");
+  assert.strictEqual(gemFilter.isHybridGem(viperGem), true, "viper_strike must be hybrid");
+  assert.strictEqual(gemFilter.isHybridGem(sparkGem), false, "spark must be non-hybrid");
+  assert.ok(gemFilter.getGemOrbClass(viperGem).includes("orb-hybrid"), "viper_strike should have hybrid orb class");
+  assert.strictEqual(gemFilter.getGemOrbClass(sparkGem), "gem-orb orb-blue", "spark should have single blue orb class");
+
+  const viperBranch = gemFilter.getGemBranchInfo(viperGem, false, "dual");
+  const spiritBranch = gemFilter.getGemBranchInfo(spiritGem, false, "dual");
+  const supBranch = gemFilter.getGemBranchInfo(supportGem, true, "dual");
+  assert.strictEqual(viperBranch.id, "dagger", "viper_strike branch should be dagger");
+  assert.strictEqual(spiritBranch.id, "spirit", "herald_of_plague branch should be spirit");
+  assert.strictEqual(supBranch.id, "sup_dex", "deadly_poison_2 branch should be sup_dex");
+  assert.ok(supBranch.label.includes("II"), `Expected Roman tier II in support branch label: ${supBranch.label}`);
+
+  for (const sk of catalog.skillGems) {
+    const opt = gemFilter.formatGemSelectOption(sk, { isSupport: false, langMode: "dual" });
+    assert.ok(!/\(\s*(?:GREEN|BLUE|RED)\s*\)/i.test(opt), `Unexpected raw color tag in skill option: ${opt}`);
+  }
+  for (const sp of catalog.supportGems) {
+    const opt = gemFilter.formatGemSelectOption(sp, { isSupport: true, langMode: "dual" });
+    assert.ok(!/\(\s*(?:GREEN|BLUE|RED)\s*\)/i.test(opt), `Unexpected raw color tag in support option: ${opt}`);
+  }
+
+  const combinedFiltered = gemFilter.filterCatalogGems(catalog, {
+    category: "active",
+    color: "hybrid",
+    branch: "dagger",
+    damageType: "chaos",
+    weapon: "dagger",
+    tag: "poison",
+    query: "vper strke",
+  });
+  assert.ok(combinedFiltered.some((r) => r.gem.id === "viper_strike"), "Combined filter with typo 'vper strke' must find viper_strike");
+  assert.ok(gemFilter.filterCatalogGems(catalog, { query: "vibora" }).some((r) => r.gem.id === "viper_strike"), "Spanish query 'vibora' must find viper_strike");
+  assert.ok(gemFilter.filterCatalogGems(catalog, { query: "veneno" }).length > 0, "Spanish synonym query 'veneno' must return poison gems");
+
+  // 12. AppUpdater Security & Semver + GGG Whitelist Regression
+  console.log("12. Testing AppUpdater URL whitelist and semver comparison...");
+  assert.doesNotThrow(() => assertAllowedRepoUrl("https://api.github.com/repos/El-Ronin/poe2-build-planner/releases/latest"));
+  assert.doesNotThrow(() => assertAllowedRepoUrl("https://github.com/El-Ronin/poe2-build-planner/releases"));
+  assert.doesNotThrow(() => assertAllowedRepoUrl("https://objects.githubusercontent.com/github-production-release-asset-123/installer.exe", true));
+  assert.doesNotThrow(() => assertAllowedRepoUrl("https://release-assets.githubusercontent.com/asset/installer.exe", true));
+  assert.throws(() => assertAllowedRepoUrl("https://objects.githubusercontent.com/github-production-release-asset-123/installer.exe", false), /Blocked/);
+  assert.throws(() => assertAllowedRepoUrl("https://evil.example.com/releases/latest"), /Blocked/);
+  assert.throws(() => assertAllowedRepoUrl("http://github.com/El-Ronin/poe2-build-planner/releases"), /Blocked/);
+  assert.throws(() => assertAllowedRepoUrl("https://api.github.com/repos/other/repo"), /Blocked/);
+
+  assert.strictEqual(compareSemver("2.1.0", "2.0.9"), 1);
+  assert.strictEqual(compareSemver("v2.0.0", "2.0.0"), 0);
+  assert.strictEqual(compareSemver("1.9.9", "2.0.0"), -1);
 
   console.log("ALL TESTS PASSED SUCCESSFULLY!");
 }
