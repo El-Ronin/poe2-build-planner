@@ -3,9 +3,10 @@
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const { DesktopStorage } = require("./storage");
 const { SyncService } = require("./updater/sync-service");
+const { AppUpdater, assertAllowedRepoUrl } = require("./updater/app-updater");
 
 const isSmokeTest = process.argv.includes("--smoke-test");
 const isDevMode = process.argv.includes("--dev");
@@ -13,11 +14,17 @@ const isDevMode = process.argv.includes("--dev");
 let mainWindow = null;
 let storage = null;
 let syncService = null;
+let appUpdater = null;
 
 function initBackend() {
   const userDataDir = path.join(app.getPath("userData"), "poe2-planner-data");
   storage = new DesktopStorage(userDataDir);
   syncService = new SyncService(storage);
+  appUpdater = new AppUpdater(storage, path.join(__dirname, ".."), {
+    isPackaged: app.isPackaged,
+    openPath: (p) => shell.openPath(p),
+    tempDir: app.getPath("temp"),
+  });
 }
 
 function registerIpcHandlers() {
@@ -43,6 +50,30 @@ function registerIpcHandlers() {
 
   ipcMain.handle("poe2:checkPatchUpdates", async (_ev, _opts) => {
     return await syncService.syncFromOfficialGgg();
+  });
+
+  const sendAppUpdateProgress = (payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("poe2:appUpdateProgress", payload);
+    }
+  };
+
+  ipcMain.handle("poe2:getAppUpdateInfo", async () => {
+    return appUpdater.getLocalInfo();
+  });
+
+  ipcMain.handle("poe2:checkAppUpdate", async (_ev, _opts) => {
+    return await appUpdater.checkForUpdates(sendAppUpdateProgress);
+  });
+
+  ipcMain.handle("poe2:applyAppUpdate", async (_ev, opts) => {
+    return await appUpdater.applyUpdate(opts || {}, sendAppUpdateProgress);
+  });
+
+  ipcMain.handle("poe2:openExternalRepoRelease", async (_ev, url) => {
+    const safeUrl = assertAllowedRepoUrl(url);
+    await shell.openExternal(safeUrl);
+    return { ok: true, url: safeUrl };
   });
 
   ipcMain.handle("poe2:exportFileDialog", async (_ev, opts) => {
