@@ -978,7 +978,7 @@ html, body {
 
 .stats-main-content {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
   gap: 14px;
 }
 
@@ -1672,7 +1672,7 @@ html, body {
 
 .builds-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 14px;
 }
 
@@ -1733,7 +1733,7 @@ html, body {
 
 .gems-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
   gap: 14px;
 }
 
@@ -1901,7 +1901,7 @@ html, body {
 /* OVERVIEW & POB */
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
   gap: 14px;
 }
 
@@ -1970,4 +1970,713 @@ html, body {
   padding: 6px 12px;
   border-radius: 6px;
   font-size: 12px;
+}
+
+/* ============================================================================
+   WAVE 2 UI/UX: READ-ONLY MODE, JEWELS DRAWER, GEM EXPLORER, ITEM FILTERS,
+   REPO AUTO-UPDATER & RESPONSIVENESS
+   ============================================================================ */
+
+/* Topbar flex wrapping & zero horizontal overflow */
+.topbar {
+  height: auto;
+  min-height: 48px;
+  padding: 6px 10px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.topbar-left, .topbar-right, .build-switcher-wrap {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.topbar-nav {
+  flex-wrap: nowrap;
+  max-width: 100%;
+  scrollbar-width: thin;
+}
+
+/* Unmistakable View vs. Edit Mode Toggle */
+.mode-edit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  border: 1.5px solid;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+
+.mode-edit-toggle.mode-edit {
+  background: linear-gradient(180deg, rgba(46, 139, 97, 0.34) 0%, rgba(26, 86, 58, 0.38) 100%);
+  border-color: #4bd193;
+  color: #9ff7cb;
+  box-shadow: 0 0 10px rgba(75, 209, 147, 0.22);
+}
+
+.mode-edit-toggle.mode-edit:hover {
+  border-color: #f2d28b;
+  color: #fff3d1;
+  box-shadow: 0 0 14px rgba(242, 210, 139, 0.28);
+}
+
+.mode-edit-toggle.mode-view {
+  background: linear-gradient(180deg, rgba(217, 130, 43, 0.38) 0%, rgba(36, 92, 148, 0.42) 100%);
+  border-color: #f5b942;
+  color: #ffe399;
+  box-shadow: 0 0 14px rgba(245, 185, 66, 0.35);
+}
+
+.mode-edit-toggle.mode-view:hover {
+  filter: brightness(1.12);
+}
+
+/* Read-only Banner below subbar */
+.read-only-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 14px;
+  background: linear-gradient(90deg, rgba(168, 102, 22, 0.34) 0%, rgba(30, 66, 118, 0.36) 55%, rgba(24, 52, 92, 0.38) 100%);
+  border-bottom: 2px solid #f5b942;
+  color: #ffedc2;
+  font-size: 12px;
+  z-index: 24;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.rob-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rob-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.rob-text {
+  line-height: 1.35;
+}
+
+.btn-enable-edit {
+  background: linear-gradient(180deg, #329467 0%, #1f6344 100%);
+  border: 1px solid #6ef0b4;
+  color: #ebfff5;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.15s ease;
+}
+
+.btn-enable-edit:hover {
+  filter: brightness(1.15);
+}
+
+/* Global View-Only visual state */
+#app.is-view-only .topbar {
+  border-bottom-color: #f5b942;
+}
+
+#app.is-view-only .subbar {
+  border-bottom-color: rgba(90, 141, 230, 0.45);
+}
+
+.locked-control,
+#app.is-view-only .locked-control {
+  opacity: 0.56 !important;
+  cursor: not-allowed !important;
+  filter: grayscale(0.28);
+}
+
+#app.is-view-only input.locked-control,
+#app.is-view-only select.locked-control,
+#app.is-view-only textarea.locked-control {
+  border-color: rgba(245, 185, 66, 0.35) !important;
+  background: rgba(14, 16, 22, 0.72) !important;
+}
+
+/* App Update Button & Badge */
+.app-update-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(24, 46, 38, 0.92);
+  border: 1px solid #3f8a68;
+  color: #a9f0cf;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.app-update-btn:hover {
+  border-color: #6ef0b4;
+  color: #ffffff;
+}
+
+.update-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff9d2e;
+  border: 1px solid #fff1d4;
+  box-shadow: 0 0 8px rgba(255, 157, 46, 0.95);
+  font-size: 0;
+  margin-left: 2px;
+}
+
+/* Dual Tree Drawers Toggle Stack (never collide) */
+.tree-drawer-toggles {
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.tree-drawer-toggles .drawer-toggle-btn {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jewels-toggle-btn {
+  border-color: #56c2b0;
+  color: #8bf5e2;
+  background: rgba(12, 26, 28, 0.94);
+}
+
+.jewels-toggle-btn:hover {
+  border-color: #96fff0;
+  color: #e6fffb;
+}
+
+.tree-jewels-drawer {
+  width: 380px;
+  max-width: 94vw;
+  border-left-color: #4aa898;
+}
+
+.tree-jewels-drawer .drawer-header h3 {
+  color: #8bf5e2;
+}
+
+/* Gem Orbs (solid & bicolor diagonal hybrids) */
+.gem-orb {
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.65), inset 0 1px 2px rgba(255, 255, 255, 0.35);
+}
+
+.gem-orb.orb-red {
+  background: #e85555;
+  box-shadow: 0 0 6px rgba(232, 85, 85, 0.55);
+}
+.gem-orb.orb-green {
+  background: #45d18c;
+  box-shadow: 0 0 6px rgba(69, 209, 140, 0.55);
+}
+.gem-orb.orb-blue {
+  background: #5a9cff;
+  box-shadow: 0 0 6px rgba(90, 156, 255, 0.55);
+}
+
+.gem-orb.orb-hybrid.orb-red-green {
+  background: linear-gradient(135deg, #e85555 50%, #45d18c 50%);
+  box-shadow: 0 0 7px rgba(232, 165, 95, 0.5);
+}
+.gem-orb.orb-hybrid.orb-green-blue {
+  background: linear-gradient(135deg, #45d18c 50%, #5a9cff 50%);
+  box-shadow: 0 0 7px rgba(78, 195, 210, 0.5);
+}
+.gem-orb.orb-hybrid.orb-red-blue {
+  background: linear-gradient(135deg, #e85555 50%, #5a9cff 50%);
+  box-shadow: 0 0 7px rgba(175, 110, 225, 0.5);
+}
+
+/* Carving Branch & Support Tier Pills */
+.branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(34, 40, 56, 0.92);
+  border: 1px solid rgba(160, 180, 215, 0.35);
+  color: #cdd9f2;
+  white-space: nowrap;
+}
+
+.branch-pill.branch-spirit {
+  background: rgba(24, 62, 74, 0.85);
+  border-color: rgba(116, 224, 255, 0.45);
+  color: #9de8ff;
+}
+
+.branch-pill.branch-occult {
+  background: rgba(58, 32, 78, 0.85);
+  border-color: rgba(174, 126, 255, 0.45);
+  color: #dec8ff;
+}
+
+.branch-pill.branch-elemental {
+  background: rgba(74, 48, 22, 0.85);
+  border-color: rgba(242, 168, 86, 0.45);
+  color: #ffd7a1;
+}
+
+.branch-pill.branch-sup-str {
+  background: rgba(78, 26, 26, 0.78);
+  border-color: rgba(232, 85, 85, 0.5);
+  color: #ffb8b8;
+}
+
+.branch-pill.branch-sup-dex {
+  background: rgba(22, 68, 48, 0.78);
+  border-color: rgba(69, 209, 140, 0.5);
+  color: #a6f7cf;
+}
+
+.branch-pill.branch-sup-int {
+  background: rgba(24, 46, 82, 0.78);
+  border-color: rgba(90, 156, 255, 0.5);
+  color: #b8d6ff;
+}
+
+.gem-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gem-search-trigger-btn {
+  background: rgba(34, 42, 62, 0.8);
+  border: 1px solid var(--border-dim);
+  color: var(--gold-bright);
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gem-search-trigger-btn:hover {
+  border-color: var(--gold-bright);
+  background: rgba(68, 56, 32, 0.6);
+}
+
+/* Advanced Gem Explorer Panel */
+.gem-explorer-panel {
+  border-color: var(--border-gold);
+  background: linear-gradient(180deg, rgba(19, 23, 34, 0.96) 0%, rgba(12, 14, 20, 0.98) 100%);
+}
+
+.gem-explorer-target-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(200, 163, 95, 0.14);
+  border: 1px solid rgba(200, 163, 95, 0.45);
+  font-size: 12px;
+  color: var(--gold-bright);
+}
+
+.gem-explorer-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 8px;
+  align-items: end;
+}
+
+.gem-explorer-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.gem-explorer-search-row input[type="text"] {
+  flex: 1;
+  min-width: 220px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  padding: 7px 10px;
+  color: var(--text-main);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.gem-explorer-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.gem-explorer-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border-dim);
+  border-radius: 7px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-main);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.gem-explorer-item:hover {
+  border-color: var(--gold-bright);
+  background: var(--bg-card-hover);
+}
+
+.gem-explorer-item.incompatible {
+  opacity: 0.7;
+  border-color: rgba(232, 85, 85, 0.35);
+}
+
+.gem-explorer-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gem-explorer-item-title {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--gold-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.gem-explorer-item-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Specific Item Filter Bar */
+.items-toolbar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.items-toolbar-filters input[type="text"] {
+  flex: 1;
+  min-width: 170px;
+}
+
+.item-normal-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: rgba(25, 29, 40, 0.65);
+  border: 1px dashed var(--border-dim);
+  border-radius: 6px;
+  padding: 6px 9px;
+}
+
+/* Standalone Tree Jewels Section below .items-layout */
+.standalone-jewels-section {
+  margin-top: 8px;
+  border-top: 2px solid #4aa898;
+  background: linear-gradient(180deg, rgba(16, 28, 30, 0.94) 0%, rgba(12, 15, 21, 0.97) 100%);
+  border-color: #3d7d74;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.standalone-jewels-section h3 {
+  color: #8bf5e2;
+}
+
+.jewel-socket-card {
+  background: rgba(18, 24, 30, 0.92);
+  border: 1px solid rgba(74, 168, 152, 0.4);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jewel-card {
+  background: var(--bg-card);
+  border: 1px solid rgba(74, 168, 152, 0.45);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.jewel-card.rarity-unique {
+  border-color: rgba(208, 128, 62, 0.72);
+}
+
+.jewel-card.rarity-magic {
+  border-color: rgba(102, 148, 255, 0.6);
+}
+
+.jewel-card-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+/* App Updater Modal */
+.update-status-card {
+  border-radius: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-dim);
+  background: var(--bg-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.update-status-card.status-ok {
+  border-color: rgba(69, 196, 134, 0.6);
+  background: rgba(22, 58, 42, 0.35);
+}
+
+.update-status-card.status-available {
+  border-color: rgba(245, 185, 66, 0.75);
+  background: rgba(78, 54, 18, 0.35);
+}
+
+.update-status-card.status-error {
+  border-color: rgba(226, 85, 85, 0.75);
+  background: rgba(78, 24, 24, 0.35);
+}
+
+.update-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 8px;
+}
+
+.update-repo-link {
+  color: #82c4ff;
+  text-decoration: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.update-repo-link:hover {
+  text-decoration: underline;
+  color: #b7deff;
+}
+
+.update-confirm-box {
+  border: 1px solid #f5b942;
+  background: rgba(68, 48, 16, 0.45);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.update-changelog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.update-notes-pre {
+  margin: 0;
+  padding: 8px 10px;
+  background: #0b0d12;
+  border: 1px solid var(--border-dim);
+  border-radius: 6px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text-main);
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+/* Support row responsive polish */
+.support-row {
+  flex-wrap: wrap;
+}
+
+.support-desc-text {
+  font-size: 11px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Responsive Breakpoints: 1440px, 1180px, 920px, 680px */
+@media (max-width: 1440px) {
+  .build-switcher-btn {
+    max-width: 190px;
+  }
+  .canvas-hud-top-left {
+    max-width: calc(100vw - 260px);
+  }
+}
+
+@media (max-width: 1180px) {
+  .topbar {
+    justify-content: space-between;
+  }
+  .topbar-nav {
+    order: 3;
+    width: 100%;
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .subbar {
+    gap: 6px;
+  }
+  .class-controls, .points-hud {
+    flex-wrap: wrap;
+  }
+  .canvas-hud-top-left {
+    max-width: calc(100vw - 220px);
+  }
+  .items-layout {
+    grid-template-columns: 310px 1fr;
+  }
+}
+
+@media (max-width: 920px) {
+  .items-layout {
+    grid-template-columns: 1fr;
+  }
+  .item-editor-split {
+    grid-template-columns: 1fr;
+  }
+  .export-container {
+    grid-template-columns: 1fr;
+  }
+  .stats-view, .export-view, .builds-view, .gems-view, .items-view, .overview-view {
+    padding: 12px;
+  }
+  .support-desc-text {
+    max-width: 100%;
+    flex-basis: 100%;
+    padding-left: 34px;
+  }
+  .quick-drawer, .tree-jewels-drawer {
+    width: min(360px, 92vw);
+  }
+  .canvas-hud-top-left {
+    max-width: calc(100vw - 24px);
+  }
+  .tree-drawer-toggles {
+    top: auto;
+    bottom: 68px;
+    right: 10px;
+  }
+  .controls-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .brand-text {
+    display: none;
+  }
+  .build-switcher-btn {
+    max-width: 145px;
+    font-size: 11px;
+    padding: 4px 7px;
+  }
+  .mode-edit-toggle {
+    font-size: 10px;
+    padding: 4px 8px;
+  }
+  .nav-tab {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+  .ctrl-group {
+    padding: 2px 5px;
+    font-size: 10.5px;
+  }
+  .point-pill {
+    padding: 3px 6px;
+    font-size: 10.5px;
+  }
+  .prio-row {
+    flex-wrap: wrap;
+  }
+  .affix-row {
+    flex-wrap: wrap;
+  }
+  .code-actions-row, .code-import-row {
+    flex-wrap: wrap;
+  }
+  .prompt-textarea {
+    min-height: 360px;
+  }
+  .read-only-banner {
+    padding: 6px 10px;
+    font-size: 11px;
+  }
 }

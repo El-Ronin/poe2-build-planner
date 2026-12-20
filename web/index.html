@@ -27,8 +27,8 @@
             <span class="bs-caret">▾</span>
           </button>
           <button id="quickNewBuildBtn" class="hud-btn-mini" title="Crear nueva build">+ Nueva</button>
-          <button id="viewEditToggleBtn" class="toggle-chip" title="Alternar entre Modo Edición y Modo Solo Vista">
-            ✏️ Edición
+          <button id="viewEditToggleBtn" class="mode-edit-toggle mode-edit" title="Alternar entre Modo Edición y Modo Solo Lectura">
+            ✏️ MODO EDICIÓN
           </button>
         </div>
       </div>
@@ -51,6 +51,9 @@
         </select>
         <button id="patchModalBtn" class="patch-btn" title="Actualizar datos oficiales desde GGG y ver notas de parche">
           🔄 Parche <span id="patchImpactBadge" class="patch-badge hidden">!</span>
+        </button>
+        <button id="appUpdateModalBtn" class="app-update-btn" title="Comprobar e instalar actualizaciones de la app desde GitHub">
+          ⬆️ Actualizar <span id="appUpdateBadge" class="update-badge hidden">•</span>
         </button>
       </div>
     </header>
@@ -135,6 +138,15 @@
           ✅ 0 avisos
         </button>
       </div>
+    </div>
+
+    <!-- BANNER DE MODO SOLO LECTURA -->
+    <div id="readOnlyBanner" class="read-only-banner hidden" role="status" aria-live="polite">
+      <div class="rob-content">
+        <span class="rob-icon">🔒</span>
+        <span class="rob-text"><strong>MODO SOLO LECTURA ACTIVO</strong> — El árbol, gemas, ítems, joyas, etapas y metadatos están bloqueados para evitar cambios accidentales. Puedes explorar, filtrar, cambiar pestañas y copiar/exportar con normalidad.</span>
+      </div>
+      <button id="bannerEnableEditBtn" class="btn-enable-edit" type="button">✏️ Activar Edición</button>
     </div>
 
     <!-- POPOVER DE CAMBIO RÁPIDO DE BUILDS -->
@@ -232,7 +244,25 @@
         </div>
       </div>
 
-      <button id="drawerToggleBtn" class="drawer-toggle-btn">📊 Resumen Rápido ◀</button>
+      <div class="tree-drawer-toggles">
+        <button id="jewelsDrawerToggleBtn" class="drawer-toggle-btn jewels-toggle-btn" type="button">💠 Joyas (0/0)</button>
+        <button id="drawerToggleBtn" class="drawer-toggle-btn" type="button">📊 Resumen Rápido ◀</button>
+      </div>
+
+      <aside id="treeJewelsDrawer" class="quick-drawer tree-jewels-drawer collapsed" aria-label="Joyas del Árbol de Habilidades Pasivas">
+        <div class="drawer-header">
+          <div>
+            <h3>💠 Joyas del Árbol</h3>
+            <div id="treeJewelsDrawerMeta" class="muted-desc" style="font-size:11px">0 configuradas / 0 huecos asignados</div>
+          </div>
+          <button id="jewelsDrawerCloseBtn" class="icon-btn" type="button" title="Cerrar panel de joyas">✕</button>
+        </div>
+        <div id="treeJewelsDrawerBody" class="drawer-body"></div>
+        <div class="drawer-footer">
+          <button id="drawerAddJewelBtn" class="btn-primary full-width" type="button">+ Añadir Joya al Árbol</button>
+          <button id="drawerGoItemsBtn" class="btn-secondary full-width" type="button">⚔️ Ir a Ítems &amp; Prioridades</button>
+        </div>
+      </aside>
 
       <aside id="quickSummaryDrawer" class="quick-drawer collapsed">
         <div class="drawer-header">
@@ -413,6 +443,20 @@
       </div>
     </div>
 
+    <!-- MODAL ACTUALIZADOR DE REPOSITORIO GITHUB -->
+    <div id="appUpdateModal" class="modal-backdrop hidden">
+      <div class="modal-card modal-wide">
+        <div class="modal-header">
+          <div>
+            <h3>⬆️ Actualizar Aplicación (GitHub)</h3>
+            <p id="appUpdateModalMeta" class="muted-desc"></p>
+          </div>
+          <button id="appUpdateModalClose" class="icon-btn" type="button">✕</button>
+        </div>
+        <div id="appUpdateModalBody" class="patch-modal-body"></div>
+      </div>
+    </div>
+
     <!-- TOAST -->
     <div id="toast" class="toast hidden"></div>
   </div>
@@ -423,6 +467,7 @@
   <script src="core/i18n.js"></script>
   <script src="core/catalog-manager.js"></script>
   <script src="core/codec-v2.js"></script>
+  <script src="core/gem-filter.js"></script>
   <script src="core/gem-engine.js"></script>
   <script src="core/item-engine.js"></script>
   <script src="core/calc-engine.js"></script>
