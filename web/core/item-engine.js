@@ -35,15 +35,115 @@
     return true;
   }
 
-  function formatModText(mod, catalog, langMode = "dual") {
-    if (!mod) return "";
+  const UNIQUE_STAT_FALLBACK_LABELS = {
+    atk_dmg_pct: { nameEs: "% Daño de Ataque Aumentado", nameEn: "% increased Attack Damage" },
+    evasion_pct: { nameEs: "% Evasión Aumentada", nameEn: "% increased Evasion Rating" },
+    es_pct: { nameEs: "% Escudo de Energía Máximo", nameEn: "% increased Maximum Energy Shield" },
+    max_life_pct: { nameEs: "% Vida Máxima Aumentada", nameEn: "% increased Maximum Life" },
+    poison_chance: { nameEs: "% Probabilidad de Envenenar al Golpear", nameEn: "% Chance to Poison on Hit" },
+    extra_skill_slot: { nameEs: "+ Ranura(s) de Gema de Habilidad", nameEn: "+ to Skill Slots" },
+    flask_rec: { nameEs: "% Recuperación de Frasco Aumentada", nameEn: "% increased Amount Recovered" },
+    charm_dur: { nameEs: "% Duración de Talismán", nameEn: "% increased Charm Duration" },
+  };
+
+  function describeModParts(mod, catalog, langMode = "dual") {
+    if (!mod) return { fullText: "", nameOnly: "", valStr: "" };
     if (mod.textEs || mod.textEn) {
-      return langMode === "en" ? mod.textEn || mod.textEs : mod.textEs || mod.textEn;
+      const fullText = langMode === "en" ? mod.textEn || mod.textEs : mod.textEs || mod.textEn;
+      return { fullText, nameOnly: fullText, valStr: "" };
     }
-    const af = catalog.getAffix(mod.statId);
-    const label = af ? i18n.formatName(af, langMode) : mod.statId || "";
-    const valStr = Array.isArray(mod.val) ? `${mod.val[0]}–${mod.val[1]}` : mod.val;
-    return valStr !== undefined && valStr !== null ? `${label}: ${valStr}` : label;
+    const af = (catalog && catalog.getAffix(mod.statId)) || UNIQUE_STAT_FALLBACK_LABELS[mod.statId] || null;
+    const nameOnly = af ? i18n.formatName(af, langMode) : mod.statId || "";
+    const valStr = Array.isArray(mod.val)
+      ? `${mod.val[0]}–${mod.val[1]}`
+      : mod.val !== undefined && mod.val !== null
+      ? String(mod.val)
+      : "";
+    const fullText = valStr !== "" ? `${nameOnly}: ${valStr}` : nameOnly;
+    return { fullText, nameOnly, valStr };
+  }
+
+  function formatModText(mod, catalog, langMode = "dual") {
+    return describeModParts(mod, catalog, langMode).fullText;
+  }
+
+  function getUniqueFixedPriorities(slotData, catalog, langMode = "dual") {
+    const res = resolveSpecificItem(slotData, catalog);
+    if (!res || !res.uniqueDef) return [];
+
+    const entries = [];
+    const seenImplicits = new Set();
+    if (res.baseDef && res.baseDef.implicit) {
+      const key = `${res.baseDef.implicit.statId || ""}|${JSON.stringify(res.baseDef.implicit.val ?? null)}`;
+      seenImplicits.add(key);
+      entries.push({ mod: res.baseDef.implicit, source: "implicit" });
+    }
+    for (const m of (res.spec && res.spec.implicits) || []) {
+      if (!m) continue;
+      const key = `${m.statId || ""}|${JSON.stringify(m.val ?? null)}`;
+      if (seenImplicits.has(key)) continue;
+      seenImplicits.add(key);
+      entries.push({ mod: m, source: "implicit" });
+    }
+    for (const m of res.uniqueDef.mods || []) {
+      if (!m) continue;
+      entries.push({ mod: m, source: "unique" });
+    }
+
+    let explicitIdx = 0;
+    return entries.map((item, idx) => {
+      const parts = describeModParts(item.mod, catalog, langMode);
+      const isImp = item.source === "implicit";
+      if (!isImp) explicitIdx += 1;
+      return {
+        rank: idx + 1,
+        badge: isImp ? "IMP" : `#${explicitIdx}`,
+        source: item.source,
+        statId: item.mod.statId || null,
+        label: parts.fullText,
+        nameOnly: parts.nameOnly,
+        valStr: parts.valStr,
+        estVal: null,
+        note: item.source,
+        fromUnique: true,
+      };
+    });
+  }
+
+  function syncSlotPrioritiesForUnique(slotData, catalog, langMode = "dual") {
+    if (!slotData || typeof slotData !== "object") return [];
+    const spec = slotData.specific || {};
+    const isUniqueGenerated = (p) => Boolean(p && (p.fromUnique || p.note === "unique" || p.note === "implicit"));
+
+    if (spec.rarity === "unique") {
+      if (
+        Array.isArray(slotData.priorities) &&
+        slotData.priorities.length > 0 &&
+        !slotData.priorities.every(isUniqueGenerated)
+      ) {
+        slotData._savedPriorities = slotData.priorities.map((p) => Object.assign({}, p));
+      }
+      const fixed = getUniqueFixedPriorities(slotData, catalog, langMode);
+      slotData.priorities = fixed.map((f) => ({
+        rank: f.rank,
+        statId: f.statId,
+        label: f.label,
+        estVal: null,
+        note: f.source,
+        fromUnique: true,
+      }));
+      return slotData.priorities;
+    }
+
+    if (Array.isArray(slotData._savedPriorities)) {
+      slotData.priorities = slotData._savedPriorities;
+      delete slotData._savedPriorities;
+    } else if (Array.isArray(slotData.priorities) && slotData.priorities.some(isUniqueGenerated)) {
+      slotData.priorities = slotData.priorities
+        .filter((p) => !isUniqueGenerated(p))
+        .map((p, idx) => Object.assign({}, p, { rank: idx + 1 }));
+    }
+    return slotData.priorities || [];
   }
 
   function resolveSpecificItem(slotData, catalog) {
@@ -253,7 +353,7 @@
             : m.val;
           modifiers.push({ slotId: meta.id, statId, val: scaledVal });
         }
-      } else if (Array.isArray(slotData.priorities)) {
+      } else if (Array.isArray(slotData.priorities) && !(slotData.specific && slotData.specific.rarity === "unique")) {
         // Priority mode estimated numeric contributions
         for (const p of slotData.priorities) {
           if (p.statId && p.estVal !== null && p.estVal !== undefined && p.estVal !== "") {
@@ -285,7 +385,10 @@
     SLOT_META,
     SLOT_META_BY_ID,
     isSlotActiveForSet,
+    describeModParts,
     formatModText,
+    getUniqueFixedPriorities,
+    syncSlotPrioritiesForUnique,
     resolveSpecificItem,
     collectActiveItemModifiers,
   };

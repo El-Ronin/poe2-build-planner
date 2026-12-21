@@ -125,19 +125,25 @@
         { rarity: "rare", baseId: null, uniqueId: null, implicits: [], prefixes: [], suffixes: [], runes: [], corrupted: false },
         specificObj
       );
+      itemEngine.syncSlotPrioritiesForUnique(stage.items.slots[slotId], this.catalog);
       return stage.items.slots[slotId];
     }
 
     setSlotPriorities(stage, slotId, priorities) {
       if (!stage.items.slots[slotId]) stage.items.slots[slotId] = codec.createEmptySlot();
-      stage.items.slots[slotId].priorities = priorities.map((p, idx) => ({
+      const slot = stage.items.slots[slotId];
+      if (slot.specific && slot.specific.rarity === "unique") {
+        itemEngine.syncSlotPrioritiesForUnique(slot, this.catalog);
+        return slot;
+      }
+      slot.priorities = priorities.map((p, idx) => ({
         rank: idx + 1,
         statId: p.statId || null,
         label: p.label || "",
         estVal: p.estVal !== undefined ? p.estVal : null,
         note: p.note || "",
       }));
-      return stage.items.slots[slotId];
+      return slot;
     }
 
     evaluateStage(buildObj, stageIdx = null, setMode = "set1") {
@@ -185,14 +191,19 @@
             const slotData = st.items.slots[meta.id];
             if (!slotData) continue;
             const res = c.itemCol.resolvedSlots[meta.id];
-            const prios = (slotData.priorities || []).map((p) => `#${p.rank} ${p.label || p.statId}`).join(" > ");
+            const isUniq = Boolean(res && res.uniqueDef);
+            const fixedPrios = isUniq ? itemEngine.getUniqueFixedPriorities(slotData, this.catalog, langMode) : [];
+            const prios = isUniq
+              ? fixedPrios.map((p) => `${p.badge} ${p.label}`).join(" · ")
+              : (slotData.priorities || []).map((p) => `#${p.rank} ${p.label || p.statId}`).join(" > ");
             if (!res && !prios) continue;
             const itemLabel = res
               ? res.uniqueDef
                 ? `[Único] ${i18n.formatName(res.uniqueDef, langMode)}`
                 : i18n.formatName(res.baseDef, langMode)
               : "Sin ítem específico";
-            lines.push(`- **${meta.labelEs}:** ${itemLabel}${prios ? ` | Prioridades: ${prios}` : ""}`);
+            const prioLabel = isUniq ? "Stats Fijos" : "Prioridades";
+            lines.push(`- **${meta.labelEs}:** ${itemLabel}${prios ? ` | ${prioLabel}: ${prios}` : ""}`);
           }
           if (ev.validation.issues.length > 0) {
             lines.push(`\n### Avisos de Validación (${ev.validation.issues.length})`);

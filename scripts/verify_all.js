@@ -397,6 +397,68 @@ function run() {
   assert.strictEqual(compareSemver("v2.0.0", "2.0.0"), 0);
   assert.strictEqual(compareSemver("1.9.9", "2.0.0"), -1);
 
+  // 13. Unique Item Fixed Side-Panel Stats & Lock Behavior
+  console.log("13. Testing Unique Item Fixed Side-Panel Stats & Lock Behavior...");
+  const arakaaliFixed = itemEngine.getUniqueFixedPriorities(
+    { specific: { rarity: "unique", uniqueId: "arakaalis_fang" } },
+    catalog,
+    "es"
+  );
+  assert.strictEqual(arakaaliFixed.length, 4, `Expected 4 fixed stats for arakaalis_fang, got ${arakaaliFixed.length}`);
+  assert.strictEqual(arakaaliFixed[0].badge, "IMP");
+  assert.ok(arakaaliFixed[0].label.includes("+30% Prob. Crítico Local"), `Unexpected implicit label: ${arakaaliFixed[0].label}`);
+  assert.strictEqual(arakaaliFixed[1].badge, "#1");
+  assert.strictEqual(arakaaliFixed[1].valStr, "150");
+  assert.strictEqual(arakaaliFixed[2].badge, "#2");
+  assert.strictEqual(arakaaliFixed[2].valStr, "25–50");
+  assert.strictEqual(arakaaliFixed[3].badge, "#3");
+  assert.strictEqual(arakaaliFixed[3].valStr, "35");
+  assert.ok(arakaaliFixed.every((s) => s.fromUnique === true), "All fixed unique stats must carry fromUnique=true");
+
+  // Every mod on every catalog unique must format cleanly without raw snake_case statIds
+  for (const u of catalog.uniqueItems) {
+    for (const m of u.mods || []) {
+      const txt = itemEngine.formatModText(m, catalog, "dual");
+      assert.ok(txt.length > 0, `Empty formatted text on unique ${u.id}`);
+      assert.ok(!/^[a-z0-9_]+:\s*/.test(txt), `Raw statId leaked on unique ${u.id}: "${txt}"`);
+    }
+  }
+
+  // BuildPlannerAPI enforces fixed stats on unique slots & blocks manual priority overrides
+  const uniqBuild = api.createBuild("Unique Fixed Stats Test");
+  const uStage = uniqBuild.stages[0];
+  api.setSlotSpecificItem(uStage, "weapon1_main", { rarity: "unique", uniqueId: "arakaalis_fang" });
+  const wSlot = uStage.items.slots.weapon1_main;
+  assert.strictEqual(wSlot.priorities.length, 4, "setSlotSpecificItem must auto-populate fixed priorities for unique");
+  assert.ok(wSlot.priorities.every((p) => p.fromUnique === true));
+  api.setSlotPriorities(uStage, "weapon1_main", [{ statId: "flat_life", label: "Override", estVal: 99 }]);
+  assert.strictEqual(wSlot.priorities.length, 4, "setSlotPriorities must not override fixed unique stats");
+  assert.ok(!wSlot.priorities.some((p) => p.label === "Override"), "Manual override must be ignored on unique slot");
+
+  // Switching from rare with custom priorities -> unique -> rare restores original priorities without double-counting
+  api.setSlotPriorities(uStage, "boots", [{ statId: "move_speed", label: "MS", estVal: 30 }]);
+  api.setSlotSpecificItem(uStage, "boots", { rarity: "unique", uniqueId: "wanderlust" });
+  assert.ok(uStage.items.slots.boots.priorities.every((p) => p.fromUnique === true));
+  const evUniqBoots = api.evaluateStage(uniqBuild, 0, "set1");
+  assert.strictEqual(evUniqBoots.calc.defences.moveSpeedPct, 20, "Unique boots must not leak saved rare MS priority");
+  uStage.items.slots.boots.specific.rarity = "rare";
+  uStage.items.slots.boots.specific.uniqueId = null;
+  itemEngine.syncSlotPrioritiesForUnique(uStage.items.slots.boots, catalog, "dual");
+  assert.strictEqual(uStage.items.slots.boots.priorities.length, 1);
+  assert.strictEqual(uStage.items.slots.boots.priorities[0].statId, "move_speed");
+  assert.strictEqual(uStage.items.slots.boots.priorities[0].estVal, 30);
+
+  // Fresh slot -> unique -> rare (or clear) leaves priorities empty
+  api.setSlotSpecificItem(uStage, "helmet", { rarity: "unique", uniqueId: "goldrim" });
+  assert.ok(uStage.items.slots.helmet.priorities.length > 0);
+  uStage.items.slots.helmet.specific = { rarity: "rare", baseId: null, uniqueId: null, implicits: [], prefixes: [], suffixes: [], runes: [], corrupted: false };
+  itemEngine.syncSlotPrioritiesForUnique(uStage.items.slots.helmet, catalog, "dual");
+  assert.strictEqual(uStage.items.slots.helmet.priorities.length, 0, "Clearing fresh unique slot must leave priorities empty");
+
+  // Markdown export uses "Stats Fijos:" for unique slots
+  const uniqMd = api.exportMarkdownGuide(uniqBuild, "dual");
+  assert.ok(uniqMd.includes("Stats Fijos:"), "Expected Markdown export to include 'Stats Fijos:' for unique items");
+
   console.log("ALL TESTS PASSED SUCCESSFULLY!");
 }
 

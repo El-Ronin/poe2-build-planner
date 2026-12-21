@@ -165,6 +165,7 @@
               label: p.label || "",
               estVal: p.estVal !== undefined ? p.estVal : null,
               note: p.note || "",
+              fromUnique: Boolean(p.fromUnique || p.note === "unique" || p.note === "implicit"),
             }))
           : [],
       };

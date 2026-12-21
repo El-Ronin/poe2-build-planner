@@ -1627,23 +1627,58 @@
       const typePool = spec.rarity === "unique" ? legalUniques : legalBases;
       const availableCategories = Array.from(new Set(typePool.map((x) => x.category).filter(Boolean))).sort();
 
-      const prioRowsHtml = (slotData.priorities || [])
-        .map(
-          (p, idx) => `
-          <div class="prio-row">
-            <span class="prio-rank">#${idx + 1}</span>
-            <select class="mini-select prio-stat-sel" data-pidx="${idx}" style="flex:1;min-width:140px">
-              <option value="">— Stat personalizado —</option>
-              ${allAffixesForPrio.map((a) => `<option value="${esc(a.id)}"${a.id === p.statId ? " selected" : ""}>${esc(i18n.formatName(a, lang))}</option>`).join("")}
-            </select>
-            <input type="text" class="mini-input prio-label-inp" data-pidx="${idx}" value="${esc(p.label || "")}" placeholder="Etiqueta..." style="width:140px" />
-            <input type="number" class="mini-input mini-input-num prio-val-inp" data-pidx="${idx}" value="${p.estVal !== null && p.estVal !== undefined ? p.estVal : ""}" placeholder="Est." title="Valor numérico estimado (se suma si no hay ítem específico)" />
-            <button type="button" class="stage-action-btn prio-up-btn" data-pidx="${idx}" title="Subir prioridad">↑</button>
-            <button type="button" class="stage-action-btn prio-dn-btn" data-pidx="${idx}" title="Bajar prioridad">↓</button>
-            <button type="button" class="icon-btn prio-del-btn" data-pidx="${idx}">✕</button>
-          </div>`
-        )
-        .join("");
+      const isUniqueMode = spec.rarity === "unique";
+      const uniqueFixedStats = isUniqueMode
+        ? itemEngine.getUniqueFixedPriorities(slotData, catalog, lang)
+        : [];
+      if (
+        isUniqueMode &&
+        res &&
+        res.uniqueDef &&
+        (!Array.isArray(slotData.priorities) ||
+          slotData.priorities.length === 0 ||
+          slotData.priorities.every((p) => p && (p.fromUnique || p.note === "unique" || p.note === "implicit")))
+      ) {
+        itemEngine.syncSlotPrioritiesForUnique(slotData, catalog, lang);
+      }
+
+      const uniqueFixedRowsHtml = isUniqueMode
+        ? res && res.uniqueDef
+          ? uniqueFixedStats.length > 0
+            ? uniqueFixedStats
+                .map(
+                  (st) => `
+                  <div class="prio-row prio-row-unique-locked">
+                    <span class="prio-rank${st.source === "implicit" ? " prio-rank-imp" : ""}">${esc(st.badge)}</span>
+                    <span class="unique-stat-name">${esc(st.nameOnly)}</span>
+                    ${st.valStr ? `<span class="unique-stat-val">${esc(st.valStr)}</span>` : ""}
+                    <span class="unique-stat-lock" title="Estadística fija del ítem único (no se puede modificar)">🔒</span>
+                  </div>`
+                )
+                .join("")
+            : `<div class="item-normal-note">🔒 ${esc(i18n.formatName(res.uniqueDef, lang))}: estadísticas fijas de objeto único (no detalladas en el catálogo local y no modificables).</div>`
+          : `<div class="item-normal-note">🔒 Selecciona un ítem único a la derecha para mostrar aquí las estadísticas fijas con las que viene (no se pueden modificar).</div>`
+        : "";
+
+      const prioRowsHtml = isUniqueMode
+        ? ""
+        : (slotData.priorities || [])
+            .map(
+              (p, idx) => `
+              <div class="prio-row">
+                <span class="prio-rank">#${idx + 1}</span>
+                <select class="mini-select prio-stat-sel" data-pidx="${idx}" style="flex:1;min-width:140px">
+                  <option value="">— Stat personalizado —</option>
+                  ${allAffixesForPrio.map((a) => `<option value="${esc(a.id)}"${a.id === p.statId ? " selected" : ""}>${esc(i18n.formatName(a, lang))}</option>`).join("")}
+                </select>
+                <input type="text" class="mini-input prio-label-inp" data-pidx="${idx}" value="${esc(p.label || "")}" placeholder="Etiqueta..." style="width:140px" />
+                <input type="number" class="mini-input mini-input-num prio-val-inp" data-pidx="${idx}" value="${p.estVal !== null && p.estVal !== undefined ? p.estVal : ""}" placeholder="Est." title="Valor numérico estimado (se suma si no hay ítem específico)" />
+                <button type="button" class="stage-action-btn prio-up-btn" data-pidx="${idx}" title="Subir prioridad">↑</button>
+                <button type="button" class="stage-action-btn prio-dn-btn" data-pidx="${idx}" title="Bajar prioridad">↓</button>
+                <button type="button" class="icon-btn prio-del-btn" data-pidx="${idx}">✕</button>
+              </div>`
+            )
+            .join("");
 
       const renderAffixList = (kind, arr, pool) =>
         (arr || [])
@@ -1723,18 +1758,23 @@
                   <h2 style="margin:0">${lang === "en" ? slotMeta.labelEn : slotMeta.labelEs}</h2>
                   ${renderRedDot(slotIssues, true)}
                 </div>
-                <span class="muted-desc">Modo Dual: combina prioridades ordenadas (#1 → #N) e ítem específico sin bloqueos.</span>
+                <span class="muted-desc">${isUniqueMode ? "Modo Ítem Único: estadísticas fijas del objeto al costado (no modificables)." : "Modo Dual: combina prioridades ordenadas (#1 → #N) e ítem específico sin bloqueos."}</span>
               </div>
 
               <div class="item-editor-split">
-                <!-- PANEL A: PRIORIDAD DE ESTADÍSTICAS -->
+                <!-- PANEL A: PRIORIDAD DE ESTADÍSTICAS / STATS FIJOS DE ÚNICO -->
                 <div class="kpi-box" style="display:flex;flex-direction:column;gap:8px;min-width:0">
                   <div class="card-head-row">
-                    <strong>📊 Ranking de Prioridades (#1 Más Importante)</strong>
-                    <button type="button" id="addPrioBtn" class="stage-action-btn">+ Añadir Stat</button>
+                    ${
+                      isUniqueMode
+                        ? `<strong>🔒 ${lang === "en" ? "Unique Item Fixed Stats" : "Estadísticas del Ítem Único (Fijas)"}</strong>
+                           <span class="badge-chip unique-lock-chip" title="Los ítems únicos vienen con estadísticas fijas que no se pueden modificar">${lang === "en" ? "Unmodifiable" : "No modificables"}</span>`
+                        : `<strong>📊 Ranking de Prioridades (#1 Más Importante)</strong>
+                           <button type="button" id="addPrioBtn" class="stage-action-btn">+ Añadir Stat</button>`
+                    }
                   </div>
                   <div style="display:flex;flex-direction:column;gap:5px">
-                    ${prioRowsHtml || `<div class="muted-desc">Sin prioridades configuradas aún.</div>`}
+                    ${isUniqueMode ? uniqueFixedRowsHtml : prioRowsHtml || `<div class="muted-desc">Sin prioridades configuradas aún.</div>`}
                   </div>
                 </div>
 
@@ -1890,10 +1930,14 @@
       syncReadOnlyControls();
       if (session.viewOnly) return;
 
-      document.getElementById("addPrioBtn").addEventListener("click", () => {
-        slotData.priorities.push({ rank: slotData.priorities.length + 1, statId: "flat_life", label: "Vida Máxima", estVal: null });
-        refreshAllViews();
-      });
+      const addPrioBtn = document.getElementById("addPrioBtn");
+      if (addPrioBtn && !isUniqueMode) {
+        addPrioBtn.addEventListener("click", () => {
+          if (spec.rarity === "unique") return;
+          slotData.priorities.push({ rank: slotData.priorities.length + 1, statId: "flat_life", label: "Vida Máxima", estVal: null });
+          refreshAllViews();
+        });
+      }
 
       root.querySelectorAll(".prio-stat-sel").forEach((sel) =>
         sel.addEventListener("change", () => {
@@ -1947,6 +1991,7 @@
 
       document.getElementById("clearSpecItemBtn").addEventListener("click", () => {
         slotData.specific = { rarity: "rare", baseId: null, uniqueId: null, implicits: [], prefixes: [], suffixes: [], runes: [], corrupted: false };
+        itemEngine.syncSlotPrioritiesForUnique(slotData, catalog, lang);
         refreshAllViews();
       });
 
@@ -1963,6 +2008,7 @@
             spec.baseId = null;
           }
         }
+        itemEngine.syncSlotPrioritiesForUnique(slotData, catalog, lang);
         refreshAllViews();
       });
 
@@ -1971,6 +2017,7 @@
         baseSel.addEventListener("change", () => {
           spec.baseId = baseSel.value || null;
           spec.uniqueId = null;
+          itemEngine.syncSlotPrioritiesForUnique(slotData, catalog, lang);
           refreshAllViews();
         });
       }
@@ -1979,6 +2026,7 @@
         uniqSel.addEventListener("change", () => {
           spec.uniqueId = uniqSel.value || null;
           spec.baseId = null;
+          itemEngine.syncSlotPrioritiesForUnique(slotData, catalog, lang);
           refreshAllViews();
         });
       }
@@ -2163,6 +2211,8 @@
         const res = calc.itemCol.resolvedSlots[m.id];
         const prios = sData && sData.priorities ? sData.priorities : [];
         if (!res && prios.length === 0) return "";
+        const isUniq = Boolean(res && res.uniqueDef);
+        const fixedPrios = isUniq ? itemEngine.getUniqueFixedPriorities(sData, catalog, lang) : [];
         const issues = val.bySlot.get(m.id) || [];
         return `
           <div class="kpi-box">
@@ -2170,7 +2220,15 @@
               <strong>${esc(lang === "en" ? m.labelEn : m.labelEs)} ${renderRedDot(issues)}</strong>
               <span class="muted-desc">${res ? (res.uniqueDef ? i18n.formatName(res.uniqueDef, lang) : i18n.formatName(res.baseDef, lang)) : "Solo prioridades"}</span>
             </div>
-            ${prios.length ? `<div class="muted-desc" style="font-size:11px;margin-top:3px">Prioridades: ${prios.map((p) => `#${p.rank} ${esc(p.label || p.statId)}`).join(" > ")}</div>` : ""}
+            ${
+              isUniq
+                ? fixedPrios.length
+                  ? `<div class="muted-desc" style="font-size:11px;margin-top:3px">Stats Fijos: ${fixedPrios.map((p) => `${esc(p.badge)} ${esc(p.label)}`).join(" · ")}</div>`
+                  : ""
+                : prios.length
+                ? `<div class="muted-desc" style="font-size:11px;margin-top:3px">Prioridades: ${prios.map((p) => `#${p.rank} ${esc(p.label || p.statId)}`).join(" > ")}</div>`
+                : ""
+            }
           </div>
         `;
       }).join("");

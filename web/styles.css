@@ -1891,6 +1891,59 @@ html, body {
   font-size: 12px;
 }
 
+.prio-row-unique-locked {
+  border-color: rgba(242, 163, 89, 0.42);
+  background: linear-gradient(90deg, rgba(242, 163, 89, 0.10) 0%, rgba(21, 24, 33, 0.95) 100%);
+  cursor: default;
+}
+
+.prio-row-unique-locked .prio-rank {
+  color: #f2a359;
+}
+
+.prio-rank-imp {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(138, 180, 255, 0.16);
+  color: #9ec2ff;
+  border: 1px solid rgba(138, 180, 255, 0.35);
+  text-align: center;
+}
+
+.unique-stat-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+
+.unique-stat-val {
+  font-weight: 700;
+  font-size: 12px;
+  color: #f2a359;
+  background: rgba(242, 163, 89, 0.14);
+  border: 1px solid rgba(242, 163, 89, 0.35);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.unique-stat-lock {
+  font-size: 11px;
+  opacity: 0.72;
+  user-select: none;
+}
+
+.unique-lock-chip {
+  border-color: rgba(242, 163, 89, 0.45);
+  color: #f2a359;
+  background: rgba(242, 163, 89, 0.12);
+  font-size: 11px;
+}
+
 .affix-row {
   display: flex;
   align-items: center;
