@@ -31,6 +31,28 @@ jobs:
       - name: Run automated verification audit
         run: node scripts/verify_all.js
 
+      - name: Determine release version & sync package.json
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } else {
+            $pkgVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            gh release view "v$pkgVer" *> $null
+            if ($LASTEXITCODE -ne 0) {
+              $tag = "v$pkgVer"
+            } else {
+              $parts = $pkgVer.Split(".")
+              $tag = "v$($parts[0]).$($parts[1]).$([int]$parts[2] + ${{ github.run_number }})"
+            }
+          }
+          $ver = $tag.TrimStart("v")
+          npm version $ver --no-git-tag-version --allow-same-version
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Resolved release tag: $tag (package.json version: $ver)"
+
       - name: Compile Windows Portable & Setup EXE
         shell: pwsh
         env:
@@ -51,10 +73,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v2.0.${{ github.run_number }}" }
+          $tag = $env:RELEASE_TAG
           $files = Get-ChildItem dist/*.exe | ForEach-Object { $_.FullName }
           $notes = @(
-            "Compilación automática desde GitHub Actions.",
+            "Compilación automática desde GitHub Actions ($tag).",
+            "",
+            "### Novedades destacadas",
+            "- Actualizador automático integrado desde GitHub (comprobación en segundo plano y actualización directa en modo Git o descarga del `.exe`).",
+            "- Catálogo ampliado de PoE 2: 87 gemas, 62 asistencias, 308 bases (campaña a endgame Nvl 1–78+), 71 únicos, 12 talismanes, 25 runas/núcleos de alma y 78 afijos.",
+            "- Modo Solo Lectura vs. Edición inequívoco, separación de Joyas del Árbol en su propio panel/drawer, filtrado dinámico por rareza y requisitos completos en selectores.",
+            "- Arrastre estilo Google Maps con Pointer Events en el árbol pasivo.",
+            "- Orbes bicolor híbridos, etiquetas de rama de tallado y buscador avanzado *fuzzy* en Gemas & Espíritu.",
             "",
             "### Descargas para Windows (64-bit)",
             "- **Portable (.exe)**: Ejecutar directamente sin instalación.",

@@ -1,6 +1,6 @@
 {
   "name": "poe2-full-build-planner",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Path of Exile 2 Desktop Build Planner (Passive Tree, Gems & Spirit, Dual-Mode Items, PoB Calc, Official GGG Patch Updater, Persistent Multi-Build Library)",
   "main": "desktop/main.js",
   "author": "El-Ronin",

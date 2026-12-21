@@ -485,10 +485,16 @@ class AppUpdater {
       if (errors.length > 0) {
         error += ` (${errors[0]})`;
       }
-    } else if (behindCount > 0 || compareSemver(remoteVersion, local.currentVersion) > 0) {
-      state = "update_available";
+    } else if (this.installMode === "git") {
+      if (gitFetchOk) {
+        state = behindCount > 0 ? "update_available" : "up_to_date";
+      } else {
+        const versionNewer = compareSemver(rawRemoteVersion || remoteVersion, local.currentVersion) > 0;
+        const commitDiffers = Boolean(remoteCommit && local.currentCommit && remoteCommit !== local.currentCommit);
+        state = versionNewer || commitDiffers ? "update_available" : "up_to_date";
+      }
     } else {
-      state = "up_to_date";
+      state = compareSemver(remoteVersion, local.currentVersion) > 0 ? "update_available" : "up_to_date";
     }
 
     const result = {
