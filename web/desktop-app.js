@@ -89,6 +89,48 @@
       showToast._t = setTimeout(() => el.classList.add("hidden"), ms);
     }
 
+    async function copyTextToClipboard(text, toastMsg = "Copiado al portapapeles.") {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(toastMsg);
+        return true;
+      } catch (_) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          showToast(toastMsg);
+          return true;
+        } catch (__) {
+          showToast("No se pudo copiar al portapapeles.");
+          return false;
+        }
+      }
+    }
+
+    function getAiExportOptions() {
+      const scopeEl = document.getElementById("aiExportScopeSelect");
+      const incCodeEl = document.getElementById("aiIncludeCodeCheck");
+      const incV2El = document.getElementById("includeV2SpecCheck");
+      return {
+        langMode: session.langMode || "dual",
+        scope: scopeEl && scopeEl.value === "all" ? "all" : "active",
+        includeCode: Boolean(incCodeEl && incCodeEl.checked),
+        includeV2Spec: Boolean(incV2El && incV2El.checked),
+      };
+    }
+
+    function refreshAiPromptOutput() {
+      const promptEl = document.getElementById("aiPromptOutput");
+      if (!promptEl || !activeBuildObj) return;
+      promptEl.value = buildApi.exportAiReadableBuild(activeBuildObj, getAiExportOptions());
+    }
+
     function renderRedDot(issues, large = false) {
       if (!issues || issues.length === 0) return "";
       const payload = esc(JSON.stringify(issues.map((i) => i.detail || i.shortLabel)));
@@ -104,6 +146,8 @@
       if (id === "spirit") return "branch-spirit";
       if (id === "occult") return "branch-occult";
       if (id === "elemental") return "branch-elemental";
+      if (id === "warcry") return "branch-warcry";
+      if (id === "granted") return "branch-granted";
       if (id === "sup_str") return "branch-sup-str";
       if (id === "sup_dex") return "branch-sup-dex";
       if (id === "sup_int") return "branch-sup-int";
@@ -348,12 +392,15 @@
       const ovNotes = document.getElementById("ovStageNotesInp");
       if (ovNotes) applyLockState(ovNotes, locked, true);
 
-      // Export tab metadata & import controls (keep copy/download buttons unlocked!)
+      // Export tab metadata & import controls (keep copy/download/AI export options unlocked!)
       ["buildNameInput", "buildSkillsInput", "aiNotesInput", "importCodeInput"].forEach((id) =>
         applyLockState(document.getElementById(id), locked, true)
       );
-      ["aiGoalSelect", "includeV2SpecCheck", "importCodeBtn", "saveBuildBtn", "saveBuildCopyBtn"].forEach((id) =>
+      ["aiGoalSelect", "importCodeBtn", "saveBuildBtn", "saveBuildCopyBtn"].forEach((id) =>
         applyLockState(document.getElementById(id), locked)
+      );
+      ["aiExportScopeSelect", "aiIncludeCodeCheck", "includeV2SpecCheck", "copyAiPromptBtn", "downloadMdBtn", "ovExportAiBtn"].forEach((id) =>
+        applyLockState(document.getElementById(id), false)
       );
     }
 
@@ -870,6 +917,7 @@
               <div class="btn-row">
                 <button class="btn-primary" data-act="edit" data-id="${esc(b.id)}">✏️ Editar</button>
                 <button class="btn-secondary" data-act="view" data-id="${esc(b.id)}">👁️ Solo Vista</button>
+                <button class="btn-secondary" data-act="ai" data-id="${esc(b.id)}">🤖 Exportar para IA</button>
                 <button class="btn-secondary" data-act="copy" data-id="${esc(b.id)}">📋 Código</button>
                 <button class="btn-secondary" data-act="md" data-id="${esc(b.id)}">📄 .MD</button>
                 <button class="btn-secondary" data-act="dup" data-id="${esc(b.id)}">📑 Duplicar</button>
@@ -893,8 +941,17 @@
             loadBuildIntoEditor(rec, id);
             switchView(act === "view" ? "overview" : "tree");
             showToast(`Build "${rec.name}" abierta (${act === "view" ? "Solo Lectura" : "Edición"}).`);
+          } else if (act === "ai") {
+            const targetBuild = id === library.activeBuildId && activeBuildObj ? activeBuildObj : codec.decodeAnyBuild(rec.code);
+            const aiTxt = buildApi.exportAiReadableBuild(targetBuild, {
+              langMode: session.langMode,
+              scope: "active",
+              includeCode: false,
+              includeV2Spec: false,
+            });
+            copyTextToClipboard(aiTxt, `Resumen para IA de "${rec.name}" copiado.`);
           } else if (act === "copy") {
-            navigator.clipboard.writeText(rec.code).then(() => showToast("Código v:2 copiado."));
+            copyTextToClipboard(rec.code, "Código v:2 copiado.");
           } else if (act === "md") {
             const tmpBuild = codec.decodeAnyBuild(rec.code);
             const md = buildApi.exportMarkdownGuide(tmpBuild, session.langMode);
@@ -1047,7 +1104,7 @@
       if (!root || !ev) return;
       const { stage, calc, val } = ev;
       const lang = session.langMode;
-      const granted = gemEngine.discoverGrantedSkills(calc.treeAgg, null);
+      const granted = gemEngine.discoverGrantedSkills(calc.treeAgg, null, catalog, lang);
       const spPct1 = Math.min(100, Math.round((calc.spirit.reservedSet1 / Math.max(1, calc.spirit.max)) * 100));
       const spPct2 = Math.min(100, Math.round((calc.spirit.reservedSet2 / Math.max(1, calc.spirit.max)) * 100));
 
@@ -1271,7 +1328,9 @@
       const grantedHtml = granted.length
         ? `<div class="panel-card">
             <h3>✦ Habilidades Otorgadas Automáticamente (Árbol / Ascendencia / Ítems — 0 ranuras)</h3>
-            <div class="btn-row">${granted.map((g) => `<span class="badge-chip gold">${esc(g.skillName)} ← ${esc(g.grantedBy)}</span>`).join("")}</div>
+            <div class="btn-row">${granted
+              .map((g) => `<span class="badge-chip gold" style="display:inline-flex;align-items:center;gap:5px">${g.skillDef ? renderGemOrb(g.skillDef, false) : ""}${esc(g.displayName || g.skillName)} ← ${esc(g.grantedBy)}</span>`)
+              .join("")}</div>
           </div>`
         : "";
 
@@ -2241,7 +2300,8 @@
               <div class="muted-desc">${cls.name} · ${asc ? asc.name : "Base"} (${b.ascSpent}/${b.maxAscendancyPoints}) · Nivel ${stage.l} · Pasivos ${b.totalUsed}/${b.maxTotalPoints} · Anoint: ${calc.treeAgg.anointedEntry ? esc(calc.treeAgg.anointedEntry.node.name) : "Ninguno"}</div>
             </div>
             <div class="btn-row">
-              <button type="button" id="ovCopyCodeBtn" class="btn-primary">📋 Copiar Código v:2</button>
+              <button type="button" id="ovExportAiBtn" class="btn-primary">🤖 Exportar para IA</button>
+              <button type="button" id="ovCopyCodeBtn" class="btn-secondary">📋 Copiar Código v:2</button>
               <button type="button" id="ovDownloadMdBtn" class="btn-secondary">📄 Guía .MD</button>
               <button type="button" id="ovDownloadJsonBtn" class="btn-secondary">📦 .JSON</button>
             </div>
@@ -2279,8 +2339,17 @@
         </div>
       `;
 
+      document.getElementById("ovExportAiBtn").addEventListener("click", () => {
+        const aiTxt = buildApi.exportAiReadableBuild(activeBuildObj, {
+          langMode: session.langMode,
+          scope: "active",
+          includeCode: false,
+          includeV2Spec: false,
+        });
+        copyTextToClipboard(aiTxt, "Build exportada para IA y copiada al portapapeles.");
+      });
       document.getElementById("ovCopyCodeBtn").addEventListener("click", () => {
-        navigator.clipboard.writeText(codec.encodeBuildV2(activeBuildObj)).then(() => showToast("Código completo v:2 copiado."));
+        copyTextToClipboard(codec.encodeBuildV2(activeBuildObj), "Código completo v:2 copiado.");
       });
       document.getElementById("ovDownloadMdBtn").addEventListener("click", () => {
         const md = buildApi.exportMarkdownGuide(activeBuildObj, session.langMode);
@@ -2320,8 +2389,9 @@
               </div>
               <div class="btn-row">
                 <button type="button" class="btn-secondary exp-load-btn" data-bid="${esc(b.id)}">Cargar</button>
-                <button type="button" class="btn-secondary exp-copy-btn" data-bid="${esc(b.id)}">📋</button>
-                <button type="button" class="btn-secondary exp-del-btn" data-bid="${esc(b.id)}">✕</button>
+                <button type="button" class="btn-secondary exp-ai-btn" data-bid="${esc(b.id)}" title="Copiar lectura completa para IA">🤖</button>
+                <button type="button" class="btn-secondary exp-copy-btn" data-bid="${esc(b.id)}" title="Copiar código v:2">📋</button>
+                <button type="button" class="btn-secondary exp-del-btn" data-bid="${esc(b.id)}" title="Eliminar build">✕</button>
               </div>
             </div>`;
         })
@@ -2336,11 +2406,25 @@
           showToast(`Build "${rec.name}" cargada.`);
         })
       );
+      container.querySelectorAll(".exp-ai-btn").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const rec = library.builds.find((x) => x.id === btn.dataset.bid);
+          if (!rec) return;
+          const targetBuild = rec.id === library.activeBuildId && activeBuildObj ? activeBuildObj : codec.decodeAnyBuild(rec.code);
+          const aiTxt = buildApi.exportAiReadableBuild(targetBuild, {
+            langMode: session.langMode,
+            scope: "active",
+            includeCode: false,
+            includeV2Spec: false,
+          });
+          copyTextToClipboard(aiTxt, `Resumen para IA de "${rec.name}" copiado.`);
+        })
+      );
       container.querySelectorAll(".exp-copy-btn").forEach((btn) =>
         btn.addEventListener("click", () => {
           const rec = library.builds.find((x) => x.id === btn.dataset.bid);
           if (!rec) return;
-          navigator.clipboard.writeText(rec.code).then(() => showToast("Código v:2 copiado."));
+          copyTextToClipboard(rec.code, "Código v:2 copiado.");
         })
       );
       container.querySelectorAll(".exp-del-btn").forEach((btn) =>
@@ -2772,19 +2856,8 @@
           if (aiNotesEl) aiNotesEl.value = activeBuildObj.meta.nt || "";
 
           const shareEl = document.getElementById("shareCodeInput");
-          const promptEl = document.getElementById("aiPromptOutput");
-          const incV2 = document.getElementById("includeV2SpecCheck");
           if (shareEl) shareEl.value = codec.encodeBuildV2(activeBuildObj);
-          if (promptEl) {
-            let txt = buildApi.exportMarkdownGuide(activeBuildObj, session.langMode);
-            if (incV2 && incV2.checked) {
-              txt +=
-                "\n\n## Especificación Técnica Código v:2 (Para que la IA devuelva una build importable)\n" +
-                "Responde con un JSON válido codificado en Base64URL (`v:2`) con la estructura:\n" +
-                "`{ v:2, activeStage:0, meta:{n,sk,g,nt}, combatCfg:{enemyType,witherStacks,necroticStacks}, stages:[{ id, name, l, q, am, spBase, notes, tree:{c,a,m,s1,s2,as,ac,vc,an}, gems:{mainSkillIdx, groups:[{skillId,lvl,qual,sockets,set,enabled,supports:[{id,enabled}]}]}, items:{slots:{weapon1_main:{mode:'dual', specific:{rarity,baseId,uniqueId,prefixes:[{statId,val}],suffixes:[{statId,val}],runes:[]}, priorities:[{rank,statId,label,estVal}]}}, jewels:[]} }] }`";
-            }
-            promptEl.value = txt;
-          }
+          refreshAiPromptOutput();
           renderExportSavedBuilds();
         }
       } catch (err) {
@@ -3166,8 +3239,8 @@
     if (downloadMdBtn) {
       downloadMdBtn.addEventListener("click", () => {
         const slug = (activeBuildObj.meta.n || "poe2-build").toLowerCase().replace(/[^a-z0-9]+/gi, "-");
-        const md = buildApi.exportMarkdownGuide(activeBuildObj, session.langMode);
-        downloadOrDialog(`${slug}.md`, md);
+        const md = buildApi.exportAiReadableBuild(activeBuildObj, getAiExportOptions());
+        downloadOrDialog(`${slug}-ia.md`, md);
       });
     }
 
@@ -3185,7 +3258,7 @@
       if (el) el.addEventListener("change", () => setTimeout(() => refreshAllViews(true), 25));
     });
 
-    ["buildNameInput", "buildSkillsInput", "aiGoalSelect", "aiNotesInput", "includeV2SpecCheck"].forEach((id) => {
+    ["buildNameInput", "buildSkillsInput", "aiGoalSelect", "aiNotesInput"].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener("input", () => {
@@ -3196,6 +3269,13 @@
         activeBuildObj.meta.nt = document.getElementById("aiNotesInput").value;
         refreshAllViews(true);
       });
+    });
+
+    // AI Export read-only-safe controls (live update textarea in both Edit and Read-Only modes)
+    ["aiExportScopeSelect", "aiIncludeCodeCheck", "includeV2SpecCheck"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("change", () => refreshAiPromptOutput());
     });
 
     // Global Red-Dot Hover Tooltip

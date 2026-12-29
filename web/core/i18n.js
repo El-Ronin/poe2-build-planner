@@ -139,6 +139,8 @@
     ["duracion", "duration", "dur"],
     ["ataque", "attack", "melee"],
     ["hechizo", "spell", "conjuro"],
+    ["grito", "warcry", "intimidar", "intimidate", "furia", "rage"],
+    ["aturdir", "aturdimiento", "stun"],
   ];
 
   const SYNONYM_MAP = new Map();

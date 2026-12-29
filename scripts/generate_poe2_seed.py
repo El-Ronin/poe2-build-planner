@@ -13,6 +13,8 @@ BRANCH_META = {
     "mace": ("Maza", "Mace"),
     "sword_axe": ("Espada y Hacha", "Sword & Axe"),
     "flail": ("Mangual", "Flail"),
+    "warcry": ("Grito de Guerra", "Warcry"),
+    "granted": ("Otorgada / Ascendencia", "Granted / Ascendancy"),
     "elemental": ("Elemental", "Elemental"),
     "occult": ("Ocultismo", "Occult"),
     "primal": ("Primigenio", "Primal"),
@@ -27,6 +29,7 @@ DAMAGE_TYPE_MAP = {
     "fire": "fire",
     "cold": "cold",
     "lightning": "lightning",
+    "electrocute": "lightning",
     "chaos": "chaos",
     "poison": "chaos",
     "bleed": "physical",
@@ -172,7 +175,7 @@ def sup(
             elif "cold" in mt:
                 if "cold" not in dts:
                     dts.append("cold")
-            elif "lightning" in mt or "shock" in mt:
+            elif "lightning" in mt or "shock" in mt or "electrocute" in mt:
                 if "lightning" not in dts:
                     dts.append("lightning")
             elif "phys" in mt or "bleed" in mt:
@@ -1013,6 +1016,62 @@ def build_catalog():
             qualityEn="+1% Physical Damage per 1% Quality",
             baseReqLevel=31,
         ),
+        skill(
+            "charged_slash", "Charged Slash", "Tajo Cargado",
+            kind="active", color="red", gemColors=["red", "green"], branchId="sword_axe",
+            tags=["Attack", "Melee", "Strike", "Lightning", "Projectile", "Chaining"],
+            weaponReq=["sword_1h", "sword_2h"],
+            attrWeights={"str": 0.5, "dex": 0.5, "int": 0},
+            attackData={"attackDamagePctAt1": 115, "attackDamagePctAt20": 205, "apsMultiplier": 1.0, "conversion": {"physToChaos": 0, "physToFire": 0, "physToCold": 0, "physToLightning": 80}, "shockChance": 50, "hitsPerUse": 1},
+            qualityEs="+1% Probabilidad de Shock por 1% Calidad",
+            qualityEn="+1% Shock Chance per 1% Quality",
+            baseReqLevel=6,
+        ),
+        skill(
+            "sand_scour", "Sand Scour", "Azote de Arena",
+            kind="active", color="red", gemColors=["red", "green"], branchId="sword_axe",
+            tags=["Attack", "Melee", "Strike", "Physical", "AoE"],
+            weaponReq=["sword_1h", "sword_2h"],
+            attrWeights={"str": 0.5, "dex": 0.5, "int": 0},
+            attackData={"attackDamagePctAt1": 110, "attackDamagePctAt20": 195, "apsMultiplier": 1.05, "conversion": {"physToChaos": 0, "physToFire": 0, "physToCold": 0, "physToLightning": 0}, "hitsPerUse": 1},
+            qualityEs="+1% Área de Efecto por 1% Calidad",
+            qualityEn="+1% Area of Effect per 1% Quality",
+            baseReqLevel=1,
+        ),
+        skill(
+            "intimidate", "Intimidate", "Intimidar",
+            kind="active", color="red", gemColors=["red"], branchId="warcry",
+            tags=["Warcry", "AoE", "Attack", "Physical", "Duration", "Cooldown"],
+            weaponReq=[],
+            attrWeights={"str": 1.0, "dex": 0, "int": 0},
+            buffEffects=["Intimidates nearby enemies (+10% Attack Damage taken) and empowers subsequent Attacks"],
+            qualityEs="+1% Recuperación de Enfriamiento de Gritos por 1% Calidad",
+            qualityEn="+1% Warcry Cooldown Recovery Rate per 1% Quality",
+            baseReqLevel=6,
+        ),
+        skill(
+            "blade_conduit", "Blade Conduit", "Conducto de Filo",
+            kind="active", color="red", gemColors=["red", "green"], branchId="sword_axe",
+            tags=["Attack", "Melee", "Lightning", "AoE", "Duration"],
+            weaponReq=["sword_1h", "sword_2h"],
+            attrWeights={"str": 0.5, "dex": 0.5, "int": 0},
+            attackData={"attackDamagePctAt1": 105, "attackDamagePctAt20": 190, "apsMultiplier": 1.0, "conversion": {"physToChaos": 0, "physToFire": 0, "physToCold": 0, "physToLightning": 80}, "hitsPerUse": 1},
+            qualityEs="+1% Duración de Efecto de Habilidad por 1% Calidad",
+            qualityEn="+1% Skill Effect Duration per 1% Quality",
+            baseReqLevel=14,
+        ),
+        skill(
+            "conduit_of_the_stormy_seas", "Conduit of the Stormy Seas", "Conducto de los Mares Tormentosos",
+            kind="active", color="red", gemColors=["red", "green"], branchId="granted",
+            tags=["Attack", "Melee", "Trigger", "Lightning", "Projectile", "Chaining", "AoE", "Duration", "Cooldown"],
+            weaponReq=[],
+            attrWeights={"str": 0, "dex": 0, "int": 0},
+            attackData={"attackDamagePctAt1": 60, "attackDamagePctAt20": 110, "apsMultiplier": 1.0, "conversion": {"physToChaos": 0, "physToFire": 0, "physToCold": 0, "physToLightning": 100}, "hitsPerUse": 3},
+            buffEffects=["Throws electrified weapon to create a Brinerot Conduit; Strikes spawn Living Conduits and Projectiles trigger chaining Brinerot Arcs"],
+            qualityEs="+1% Daño de Rayo por 1% Calidad",
+            qualityEn="+1% Lightning Damage per 1% Quality",
+            baseReqLevel=1,
+        ),
         # --- FLAIL ---
         skill(
             "censer_sweep", "Censer Sweep", "Barrido de Incensario",
@@ -1643,6 +1702,22 @@ def build_catalog():
         sup("hypothermia", "hypothermia", "Hypothermia", "Hipotermia", 2, "blue", 1.0, 0, ["Cold"], [], [{"type": "more_damage", "value": 25}], "+25% más Daño de Frío contra enemigos Enfriados", "25% more Cold Damage vs Chilled enemies", 22),
         sup("impetus", "impetus", "Impetus", "Ímpetu", 2, "blue", 1.0, 0, ["Trigger", "Meta"], [], [{"type": "energy_gain", "value": 40}], "+40% Ganancia de Energía en habilidades Meta", "40% more Energy gained by Meta Skills", 26),
         sup("bidding", "bidding", "Bidding", "Mandato", 2, "blue", 1.0, 0, ["Minion"], [], [{"type": "more_minion_dmg", "value": 30}], "+30% más Daño de habilidades de mando de esbirros", "30% more Minion Command Skill Damage", 22),
+        # --- Duelist / Elemental / Warcry / Utility Supports ---
+        sup("elemental_armament_1", "elemental_armament", "Elemental Armament I", "Armamento Elemental I", 1, "red", 1.0, 0, ["Attack"], [], [{"type": "more_ele_damage", "value": 20}], "+20% más Daño Elemental con Ataques", "+20% more Elemental Damage with Attacks", 1),
+        sup("elemental_armament_2", "elemental_armament", "Elemental Armament II", "Armamento Elemental II", 2, "red", 1.0, 0, ["Attack"], [], [{"type": "more_ele_damage", "value": 25}], "+25% más Daño Elemental con Ataques", "+25% more Elemental Damage with Attacks", 22),
+        sup("elemental_armament_3", "elemental_armament", "Elemental Armament III", "Armamento Elemental III", 3, "red", 1.0, 0, ["Attack"], [], [{"type": "more_ele_damage", "value": 30}], "+30% más Daño Elemental con Ataques", "+30% more Elemental Damage with Attacks", 48),
+        sup("lightning_attunement", "lightning_attunement", "Lightning Attunement", "Sintonía con el Rayo", 1, "blue", 1.0, 0, ["Attack", "Spell"], [], [{"type": "extra_lightning_pct", "value": 25}], "Gana 25% de Daño como Daño Extra de Rayo", "Gain 25% of Damage as Extra Lightning Damage", 1),
+        sup("vampirism", "vampirism", "Vampirism", "Vampirismo", 2, "red", 1.0, 0, ["Strike"], [], [{"type": "life_leech_boost", "value": 20}], "Otorga Potencia Vampírica (robo de vida mejorado) cada 6s", "Grants Vampiric Boost (enhanced Life Leech) every 6s", 18),
+        sup("living_lightning_1", "living_lightning", "Living Lightning I", "Rayo Viviente I", 1, "blue", 1.0, 0, ["Lightning", "Attack", "Spell"], [], [{"type": "summon_living_lightning", "value": 3}], "Invoca hasta 3 Rayos Vivientes temporales al golpear con Rayo", "Summons up to 3 temporary Living Lightning minions on Lightning hit", 1),
+        sup("living_lightning_2", "living_lightning", "Living Lightning II", "Rayo Viviente II", 2, "blue", 1.0, 0, ["Lightning", "Attack", "Spell"], [], [{"type": "summon_living_lightning", "value": 5}, {"type": "more_minion_dmg", "value": 25}], "Invoca hasta 5 Rayos Vivientes temporales (+25% más Daño de esbirros)", "Summons up to 5 temporary Living Lightning minions (+25% more Minion Damage)", 26),
+        sup("stun_1", "stun", "Stun I", "Aturdimiento I", 1, "red", 1.0, 0, ["Attack", "Spell"], [], [{"type": "stun_buildup_pct", "value": 50}], "+50% más Acumulación de Aturdimiento Pesado (Heavy Stun)", "+50% more Heavy Stun Buildup", 1),
+        sup("stun_2", "stun", "Stun II", "Aturdimiento II", 2, "red", 1.0, 0, ["Attack", "Spell"], [], [{"type": "stun_buildup_pct", "value": 80}], "+80% más Acumulación de Aturdimiento Pesado (Heavy Stun)", "+80% more Heavy Stun Buildup", 22),
+        sup("find_weakness", "find_weakness", "Find Weakness", "Encontrar Debilidad", 2, "green", 1.0, 0, ["Attack", "Spell"], [], [{"type": "critical_weakness_on_full_life", "value": 1}], "Aplica Debilidad Crítica al golpear enemigos con Vida llena", "Applies Critical Weakness when hitting enemies on Full Life", 18),
+        sup("raging_cry", "raging_cry", "Raging Cry", "Grito Furioso", 1, "red", 1.0, 0, ["Warcry"], [], [{"type": "rage_per_enemy", "value": 4}], "Genera +4 de Furia (Rage) por cada enemigo en presencia", "Generates 4 Rage per enemy in Presence", 6),
+        sup("second_wind", "second_wind", "Second Wind", "Segundo Aliento", 2, "green", 1.0, 0, ["Cooldown", "Warcry"], [], [{"type": "extra_cooldown_uses", "value": 1}], "+1 uso de Enfriamiento adicional", "+1 additional Cooldown Use", 18),
+        sup("lifetap", "lifetap", "Lifetap", "Fuente de Vida", 1, "red", 1.0, 0, [], ["Persistent", "Spirit"], [{"type": "cost_as_life_pct", "value": 100}], "Los costes de la habilidad se pagan con Vida en lugar de Maná", "Skill costs Life instead of Mana", 1),
+        sup("electrocute", "electrocute", "Electrocute", "Electrocutar", 2, "blue", 1.0, 0, ["Lightning", "Attack", "Spell"], [], [{"type": "electrocute_buildup_pct", "value": 100}], "El daño de Rayo acumula Parálisis (Electrocute) en lugar de Shock", "Lightning Damage builds up Electrocute instead of Shock", 18),
+        sup("energy_barrier", "energy_barrier", "Energy Barrier", "Barrera de Energía", 1, "blue", 1.0, 0, [], ["Persistent", "Spirit"], [{"type": "es_recharge_on_stun", "value": 1}], "Inicia la recarga de Escudo de Energía si quedas aturdido usando la habilidad", "Starts Energy Shield recharge when stunned while using the skill", 1),
     ]
 
     bases = []

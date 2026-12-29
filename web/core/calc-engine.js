@@ -576,6 +576,8 @@
       // Support gem modifiers
       let moreHit = 1.0;
       let moreAll = 1.0;
+      let moreEle = 1.0;
+      let morePhys = 1.0;
       let moreSpeed = 1.0;
       let morePoisonMag = 1.0;
       let extraChaosFromSup = 0;
@@ -598,6 +600,8 @@
         }
         for (const mod of supDef.modifiers || []) {
           if (mod.type === "more_damage") moreAll *= 1 + mod.value / 100;
+          else if (mod.type === "more_ele_damage") moreEle *= 1 + mod.value / 100;
+          else if (mod.type === "more_phys_damage") morePhys *= 1 + mod.value / 100;
           else if (mod.type === "more_hit_damage") moreHit *= 1 + mod.value / 100;
           else if (mod.type === "more_poison_mag") morePoisonMag *= 1 + mod.value / 100;
           else if (mod.type === "more_attack_speed" && isAttack) moreSpeed *= 1 + mod.value / 100;
@@ -639,10 +643,10 @@
 
       const bossMore = combatCfg.enemyType === "boss" || combatCfg.enemyType === "rare" ? tm.moreRareUniqueDmg : 1.0;
 
-      const scaledPhys = basePhys * (1 + (incGeneric + tm.physDmgPct) / 100) * moreAll * bossMore;
-      const scaledFire = baseFire * (1 + (incGeneric + tm.eleDmgPct + tm.fireDmgPct + (isAttack ? im.wedPct : 0)) / 100) * moreAll * bossMore;
-      const scaledCold = baseCold * (1 + (incGeneric + tm.eleDmgPct + tm.coldDmgPct + (isAttack ? im.wedPct : 0)) / 100) * moreAll * bossMore;
-      const scaledLight = baseLight * (1 + (incGeneric + tm.eleDmgPct + tm.lightDmgPct + (isAttack ? im.wedPct : 0)) / 100) * moreAll * bossMore;
+      const scaledPhys = basePhys * (1 + (incGeneric + tm.physDmgPct) / 100) * moreAll * morePhys * bossMore;
+      const scaledFire = baseFire * (1 + (incGeneric + tm.eleDmgPct + tm.fireDmgPct + (isAttack ? im.wedPct : 0)) / 100) * moreAll * moreEle * bossMore;
+      const scaledCold = baseCold * (1 + (incGeneric + tm.eleDmgPct + tm.coldDmgPct + (isAttack ? im.wedPct : 0)) / 100) * moreAll * moreEle * bossMore;
+      const scaledLight = baseLight * (1 + (incGeneric + tm.eleDmgPct + tm.lightDmgPct + (isAttack ? im.wedPct : 0)) / 100) * moreAll * moreEle * bossMore;
       const scaledChaos = baseChaos * (1 + (incGeneric + tm.chaosDmgPct + im.chaosDmgPct) / 100) * moreAll * bossMore;
 
       const preHitTotal = scaledPhys + scaledFire + scaledCold + scaledLight + scaledChaos;

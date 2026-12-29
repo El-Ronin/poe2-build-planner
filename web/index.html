@@ -359,7 +359,7 @@
               <textarea id="aiNotesInput" rows="3" placeholder="Notas, rotaciones o restricciones SSF..."></textarea>
             </label>
             <label class="inline-check">
-              <input id="includeV2SpecCheck" type="checkbox" checked />
+              <input id="includeV2SpecCheck" type="checkbox" />
               <span>Incluir especificación JSON v:2 para que la IA devuelva código importable</span>
             </label>
           </div>
@@ -394,15 +394,28 @@
           <div class="panel-card full-height-card">
             <div class="card-head-row">
               <div>
-                <h3>📄 Prompt &amp; Resumen Estructurado para IA</h3>
-                <span class="muted-desc">Listo para copiar o descargar en .MD / .JSON.</span>
+                <h3>📄 Lectura Completa Estructurada para IA</h3>
+                <span class="muted-desc">Árbol, gemas, ítems con afijos/runas, joyas y avisos en Markdown limpio listo para cualquier LLM.</span>
               </div>
               <div class="btn-row">
-                <button id="copyAiPromptBtn" class="btn-primary">📋 Copiar Prompt</button>
+                <button id="copyAiPromptBtn" class="btn-primary">📋 Copiar para IA (Lectura Completa)</button>
                 <button id="copyStatsOnlyBtn" class="btn-secondary">📄 Solo Stats</button>
-                <button id="downloadMdBtn" class="btn-secondary">💾 .MD</button>
+                <button id="downloadMdBtn" class="btn-secondary">💾 Guardar .MD para IA</button>
                 <button id="downloadJsonBtn" class="btn-secondary">📦 .JSON</button>
               </div>
+            </div>
+            <div class="ai-export-toolbar">
+              <label class="ctrl-group">
+                <span>Alcance</span>
+                <select id="aiExportScopeSelect" title="Alcance de la exportación para IA">
+                  <option value="active" selected>Solo etapa activa</option>
+                  <option value="all">Todas las etapas</option>
+                </select>
+              </label>
+              <label class="inline-check">
+                <input id="aiIncludeCodeCheck" type="checkbox" />
+                <span>Incluir código v:2 al final</span>
+              </label>
             </div>
             <textarea id="aiPromptOutput" class="prompt-textarea" readonly></textarea>
           </div>

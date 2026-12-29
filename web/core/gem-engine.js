@@ -89,31 +89,62 @@
     return { ok: true };
   }
 
-  function discoverGrantedSkills(treeAgg, itemSummary) {
+  function discoverGrantedSkills(treeAgg, itemSummary = null, catalog = null, langMode = "dual") {
+    let resolvedCatalog = catalog;
+    let resolvedItemSummary = itemSummary;
+    if (itemSummary && typeof itemSummary.getSkill === "function" && !catalog) {
+      resolvedCatalog = itemSummary;
+      resolvedItemSummary = null;
+    }
+
+    const cleanDescr = (raw) =>
+      String(raw || "")
+        .replace(/\[[^\]|]+\|([^\]]+)\]/g, "$1")
+        .replace(/\[([^\]]+)\]/g, "$1");
+
     const granted = [];
     if (treeAgg && Array.isArray(treeAgg.grantedSkills)) {
       for (const gs of treeAgg.grantedSkills) {
         const sk = gs.skill || {};
         const name = sk.typeLine || sk.baseType || "Granted Skill";
+        const skillId = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+        const skillDef =
+          resolvedCatalog && typeof resolvedCatalog.getSkill === "function"
+            ? resolvedCatalog.getSkill(skillId)
+            : null;
         granted.push({
           uid: `granted_tree_${gs.nid}`,
           skillName: name,
-          skillId: name.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+          displayName: skillDef && i18n ? i18n.formatName(skillDef, langMode) : name,
+          skillId,
+          skillDef,
           source: "granted",
           grantedBy: gs.nodeName || "Árbol / Ascendencia",
-          descr: sk.secDescrText || "",
+          descr: cleanDescr(sk.secDescrText || ""),
         });
       }
     }
-    if (itemSummary && Array.isArray(itemSummary.grantedSkills)) {
-      for (const gs of itemSummary.grantedSkills) {
+    if (resolvedItemSummary && Array.isArray(resolvedItemSummary.grantedSkills)) {
+      for (const gs of resolvedItemSummary.grantedSkills) {
+        const skillId =
+          gs.skillId ||
+          String(gs.name || "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "_")
+            .replace(/^_+|_+$/g, "");
+        const skillDef =
+          resolvedCatalog && typeof resolvedCatalog.getSkill === "function"
+            ? resolvedCatalog.getSkill(skillId)
+            : null;
         granted.push({
           uid: `granted_item_${gs.slotId}`,
           skillName: gs.name,
-          skillId: gs.skillId,
+          displayName: skillDef && i18n ? i18n.formatName(skillDef, langMode) : gs.name,
+          skillId,
+          skillDef,
           source: "granted",
           grantedBy: gs.sourceName || gs.slotId,
-          descr: gs.descr || "",
+          descr: cleanDescr(gs.descr || ""),
         });
       }
     }

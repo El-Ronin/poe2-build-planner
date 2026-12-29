@@ -44,6 +44,20 @@
     extra_skill_slot: { nameEs: "+ Ranura(s) de Gema de Habilidad", nameEn: "+ to Skill Slots" },
     flask_rec: { nameEs: "% Recuperación de Frasco Aumentada", nameEn: "% increased Amount Recovered" },
     charm_dur: { nameEs: "% Duración de Talismán", nameEn: "% increased Charm Duration" },
+    imp_crit_chance: { nameEs: "+% Prob. Crítico Local", nameEn: "% increased Critical Hit Chance" },
+    imp_crit_dmg: { nameEs: "+% Bono de Daño Crítico", nameEn: "+% to Critical Damage Bonus" },
+    imp_spirit: { nameEs: "+ Espíritu", nameEn: "+ to Spirit" },
+    life_on_hit: { nameEs: "+ Vida por Golpe", nameEn: "Gain Life per Enemy Hit" },
+    extra_arrow: { nameEs: "Flecha(s) Adicional(es)", nameEn: "Additional Arrow(s)" },
+    pierce_count: { nameEs: "Los proyectiles perforan objetivo(s)", nameEn: "Projectiles Pierce additional Target(s)" },
+    life_regen: { nameEs: "Regenera Vida/s", nameEn: "Regenerate Life per second" },
+    mana_regen_pct: { nameEs: "% Regeneración de Maná", nameEn: "% increased Mana Regeneration Rate" },
+    flat_es: { nameEs: "+ Escudo de Energía Máximo", nameEn: "+ to maximum Energy Shield" },
+    rarity_pct: { nameEs: "% Rareza de Ítems encontrados", nameEn: "% increased Rarity of Items found" },
+    accuracy_flat: { nameEs: "+ Precisión", nameEn: "+ to Accuracy Rating" },
+    max_quality: { nameEs: "Calidad máxima (%)", nameEn: "Maximum Quality (%)" },
+    life_flask_rec: { nameEs: "% Recuperación de Frascos de Vida", nameEn: "% increased Life Flask Recovery" },
+    mana_flask_rec: { nameEs: "% Recuperación de Frascos de Maná", nameEn: "% increased Mana Flask Recovery" },
   };
 
   function describeModParts(mod, catalog, langMode = "dual") {

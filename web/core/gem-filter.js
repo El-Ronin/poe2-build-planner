@@ -39,6 +39,8 @@
     mace: { es: "Maza", en: "Mace", shortEs: "Maza", shortEn: "Mace" },
     sword_axe: { es: "Espada y Hacha", en: "Sword & Axe", shortEs: "Esp/Hac", shortEn: "Swd/Axe" },
     flail: { es: "Mangual", en: "Flail", shortEs: "Mangual", shortEn: "Flail" },
+    warcry: { es: "Grito de Guerra", en: "Warcry", shortEs: "Grito", shortEn: "Warcry" },
+    granted: { es: "Otorgada / Ascendencia", en: "Granted / Ascendancy", shortEs: "Otorgada", shortEn: "Granted" },
     spirit: { es: "Espíritu / Aura", en: "Spirit / Aura", shortEs: "Espíritu", shortEn: "Spirit" },
     elemental: { es: "Elemental", en: "Elemental", shortEs: "Elem.", shortEn: "Elem." },
     occult: { es: "Ocultismo", en: "Occult", shortEs: "Oculto", shortEn: "Occult" },
@@ -178,9 +180,15 @@
     const weps = new Set((gem.weaponReq || []).map((w) => String(w).toLowerCase()));
     const nameEn = String(gem.nameEn || gem.name || "").toLowerCase();
 
-    // Spirit / Persistent / Herald / Aura gems
+    // Spirit / Persistent / Herald / Aura / Granted / Warcry gems
     if (gem.kind === "spirit" || Number(gem.spiritCost) > 0) {
       return "spirit";
+    }
+    if (gem.kind === "granted" || tags.has("granted")) {
+      return "granted";
+    }
+    if (tags.has("warcry")) {
+      return "warcry";
     }
 
     // Explicit weaponReq
@@ -345,7 +353,7 @@
         if (type.includes("chaos") || type.includes("poison")) found.add("chaos");
         if (type.includes("fire") || type.includes("ignite")) found.add("fire");
         if (type.includes("cold") || type.includes("freeze")) found.add("cold");
-        if (type.includes("lightning") || type.includes("shock")) found.add("lightning");
+        if (type.includes("lightning") || type.includes("shock") || type.includes("electrocute")) found.add("lightning");
         if (type.includes("phys") || type.includes("bleed")) found.add("physical");
       }
     }

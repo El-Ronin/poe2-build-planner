@@ -15,6 +15,7 @@ const { PlannerEngine } = require(path.join(rootDir, "web", "app.js"));
 const seedCatalog = require(path.join(rootDir, "web", "data", "poe2-seed-catalog.js"));
 const { CatalogManager } = require(path.join(rootDir, "web", "core", "catalog-manager.js"));
 const itemEngine = require(path.join(rootDir, "web", "core", "item-engine.js"));
+const gemEngine = require(path.join(rootDir, "web", "core", "gem-engine.js"));
 const gemFilter = require(path.join(rootDir, "web", "core", "gem-filter.js"));
 const codec = require(path.join(rootDir, "web", "core", "codec-v2.js"));
 const calcEngine = require(path.join(rootDir, "web", "core", "calc-engine.js"));
@@ -458,6 +459,185 @@ function run() {
   // Markdown export uses "Stats Fijos:" for unique slots
   const uniqMd = api.exportMarkdownGuide(uniqBuild, "dual");
   assert.ok(uniqMd.includes("Stats Fijos:"), "Expected Markdown export to include 'Stats Fijos:' for unique items");
+
+  // 14. Duelist / Sword / Warcry / Brinerot Skills & New Support Gems
+  console.log("14. Testing new Duelist/Warcry/Brinerot skills and support gems...");
+  const requiredNewSkills = [
+    ["charged_slash", "sword_axe", ["red", "green"], ["Attack", "Melee", "Strike", "Lightning", "Projectile", "Chaining"]],
+    ["sand_scour", "sword_axe", ["red", "green"], ["Attack", "Melee", "Strike", "Physical", "AoE"]],
+    ["intimidate", "warcry", ["red"], ["Warcry", "AoE", "Attack", "Physical", "Duration"]],
+    ["blade_conduit", "sword_axe", ["red", "green"], ["Attack", "Melee", "Lightning", "AoE", "Duration"]],
+    ["conduit_of_the_stormy_seas", "granted", ["red", "green"], ["Attack", "Lightning", "Projectile", "Chaining", "Duration"]],
+  ];
+  const seenSkillIds = new Set();
+  for (const sk of catalog.skillGems) {
+    assert.ok(!seenSkillIds.has(sk.id), `Duplicate skill id detected: ${sk.id}`);
+    seenSkillIds.add(sk.id);
+  }
+  for (const [id, expectedBranch, expectedColors, expectedTags] of requiredNewSkills) {
+    const sk = catalog.getSkill(id);
+    assert.ok(sk, `Missing skill gem: ${id}`);
+    assert.ok(sk.nameEn && sk.nameEs, `Skill ${id} must have bilingual EN+ES names`);
+    assert.strictEqual(gemFilter.getGemBranchInfo(sk, false, "dual").id, expectedBranch, `Unexpected branch for ${id}`);
+    assert.deepStrictEqual(gemFilter.getGemColors(sk), expectedColors, `Unexpected orb colors for ${id}`);
+    for (const tg of expectedTags) {
+      assert.ok(sk.tags.includes(tg), `Skill ${id} missing tag ${tg}`);
+    }
+  }
+  assert.strictEqual(catalog.getSkill("conduit_of_the_stormy_seas").attackData.conversion.physToLightning, 100);
+  assert.ok(gemFilter.filterCatalogGems(catalog, { branch: "warcry" }).some((r) => r.gem.id === "intimidate"), "Warcry branch filter must return intimidate");
+  assert.ok(gemFilter.filterCatalogGems(catalog, { branch: "granted" }).some((r) => r.gem.id === "conduit_of_the_stormy_seas"), "Granted branch filter must return conduit_of_the_stormy_seas");
+
+  const requiredNewSupports = [
+    ["elemental_armament_1", "elemental_armament", 1, "red"],
+    ["elemental_armament_2", "elemental_armament", 2, "red"],
+    ["elemental_armament_3", "elemental_armament", 3, "red"],
+    ["lightning_attunement", "lightning_attunement", 1, "blue"],
+    ["vampirism", "vampirism", 2, "red"],
+    ["living_lightning_1", "living_lightning", 1, "blue"],
+    ["living_lightning_2", "living_lightning", 2, "blue"],
+    ["stun_1", "stun", 1, "red"],
+    ["stun_2", "stun", 2, "red"],
+    ["find_weakness", "find_weakness", 2, "green"],
+    ["raging_cry", "raging_cry", 1, "red"],
+    ["second_wind", "second_wind", 2, "green"],
+    ["lifetap", "lifetap", 1, "red"],
+    ["electrocute", "electrocute", 2, "blue"],
+    ["energy_barrier", "energy_barrier", 1, "blue"],
+  ];
+  const seenSupIds = new Set();
+  for (const sp of catalog.supportGems) {
+    assert.ok(!seenSupIds.has(sp.id), `Duplicate support id detected: ${sp.id}`);
+    seenSupIds.add(sp.id);
+  }
+  for (const [id, expectedFamily, expectedTier, expectedColor] of requiredNewSupports) {
+    const sp = catalog.getSupport(id);
+    assert.ok(sp, `Missing support gem: ${id}`);
+    assert.strictEqual(sp.familyId, expectedFamily, `Unexpected familyId for ${id}`);
+    assert.strictEqual(sp.tier, expectedTier, `Unexpected tier for ${id}`);
+    assert.strictEqual(sp.color, expectedColor, `Unexpected color for ${id}`);
+  }
+  assert.strictEqual(
+    catalog.getSupport("elemental_armament_2").modifiers.find((m) => m.type === "more_ele_damage").value,
+    25
+  );
+  assert.strictEqual(
+    catalog.getSupport("lightning_attunement").modifiers.find((m) => m.type === "extra_lightning_pct").value,
+    25
+  );
+
+  // Verify Duelist1 node 635 variant 20051 resolves Conduit of the Stormy Seas from catalog
+  treeEngine.setClass(3, "Duelist1", true);
+  assert.strictEqual(treeEngine.allocatePath("635", "asc").ok, true, "Should allocate Duelist1 node 635");
+  treeEngine.setVariantChoice("635", 20051);
+  const duelistAgg = treeEngine.aggregateStats("set1");
+  const discoveredDuelist = gemEngine.discoverGrantedSkills(duelistAgg, null, catalog, "dual");
+  assert.strictEqual(discoveredDuelist.length, 1);
+  assert.strictEqual(discoveredDuelist[0].skillId, "conduit_of_the_stormy_seas");
+  assert.ok(discoveredDuelist[0].skillDef && discoveredDuelist[0].skillDef.id === "conduit_of_the_stormy_seas", "discoverGrantedSkills must resolve skillDef from catalog");
+
+  // Verify elemental_armament_2 & lightning_attunement scale charged_slash DPS cleanly in calc-engine.js
+  const duelistCalcBuild = api.createBuild("Duelist Lightning Test");
+  const dst = duelistCalcBuild.stages[0];
+  dst.l = 80;
+  api.syncStageTreeFromEngine(dst);
+  api.setSlotSpecificItem(dst, "weapon1_main", { rarity: "rare", baseId: "expert_bastard_sword", prefixes: [{ statId: "local_phys_pct", val: 100 }] });
+  api.addSkillGroup(dst, { skillId: "charged_slash", lvl: 20, qual: 20, sockets: 5, set: "set1", supports: [] });
+  const evNoSup = api.evaluateStage(duelistCalcBuild, 0, "set1");
+  dst.gems.groups[0].supports = [
+    { id: "elemental_armament_2", enabled: true },
+    { id: "lightning_attunement", enabled: true },
+    { id: "living_lightning_1", enabled: true },
+    { id: "electrocute", enabled: true },
+  ];
+  const evWithSup = api.evaluateStage(duelistCalcBuild, 0, "set1");
+  assert.ok(
+    evWithSup.calc.mainSkillDps.totalDps > evNoSup.calc.mainSkillDps.totalDps * 1.4,
+    `Expected elemental_armament_2 + lightning_attunement to significantly boost charged_slash DPS (${evNoSup.calc.mainSkillDps.totalDps} -> ${evWithSup.calc.mainSkillDps.totalDps})`
+  );
+  assert.strictEqual(
+    evWithSup.validation.issues.filter((i) => i.id.startsWith("sup_compat_")).length,
+    0,
+    "All new lightning supports should be compatible with charged_slash"
+  );
+
+  // 15. exportAiReadableBuild() full content, scope, includeCode & state preservation
+  console.log("15. Testing exportAiReadableBuild() sections, options, and state safety...");
+  const aiBuild = codec.createDefaultSombraBuild();
+  aiBuild.activeStage = 1; // Endgame stage
+  const aiEnd = aiBuild.stages[1];
+  aiEnd.items.slots.weapon1_main = {
+    mode: "dual",
+    specific: {
+      rarity: "rare",
+      baseId: "expert_poignard",
+      uniqueId: null,
+      implicits: [{ statId: "imp_crit_chance", val: 30 }],
+      prefixes: [
+        { statId: "local_phys_pct", val: 140 },
+        { statId: "local_flat_phys", val: [22, 42] },
+      ],
+      suffixes: [{ statId: "local_aps_pct", val: 21 }],
+      runes: ["iron_rune", "iron_rune"],
+      corrupted: true,
+    },
+    priorities: [{ rank: 1, statId: "local_flat_phys", label: "Daño Físico Plano", estVal: null }],
+  };
+  aiEnd.items.jewels = [
+    {
+      id: "j_test",
+      nodeId: "32701",
+      rarity: "rare",
+      baseId: "emerald_jewel",
+      mods: [
+        { statId: "jewel_poison_faster", val: 8 },
+        { statId: "jewel_poison_mag", val: 16 },
+      ],
+    },
+  ];
+  // Snapshot an unrelated Duelist state to ensure exportAiReadableBuild restores exact treeEngine state
+  treeEngine.setClass(3, "Duelist1", true);
+  treeEngine.allocatePath("635", "asc");
+  treeEngine.setVariantChoice("635", 20051);
+  const savedCls = treeEngine.state.classIndex;
+  const savedAscSize = treeEngine.state.ascAllocated.size;
+
+  const aiActiveNoCode = api.exportAiReadableBuild(aiBuild, { langMode: "dual", scope: "active", includeCode: false, includeV2Spec: false });
+  assert.strictEqual(treeEngine.state.classIndex, savedCls, "exportAiReadableBuild must preserve unrelated treeEngine classIndex");
+  assert.strictEqual(treeEngine.state.ascAllocated.size, savedAscSize, "exportAiReadableBuild must preserve unrelated treeEngine ascAllocated");
+
+  // Required sections & details in active scope without code
+  assert.ok(aiActiveNoCode.includes("### 1. Contexto de la Etapa"));
+  assert.ok(aiActiveNoCode.includes("### 2. Resumen Numérico"));
+  assert.ok(aiActiveNoCode.includes("### 3. Árbol Pasivo & Ascendencia"));
+  assert.ok(aiActiveNoCode.includes("### 4. Gemas, Enlaces & Habilidades Otorgadas"));
+  assert.ok(aiActiveNoCode.includes("### 5. Equipamiento Completo"));
+  assert.ok(aiActiveNoCode.includes("### 6. Joyas del Árbol"));
+  assert.ok(aiActiveNoCode.includes("### 7. Diagnóstico / Avisos Activos"));
+  assert.ok(aiActiveNoCode.includes("Instilado (Amuleto)"), "Expected anointed notable label");
+  assert.ok(/\+5 (STR|DEX|INT) x\d+/.test(aiActiveNoCode), "Expected aggregated generic attribute counts");
+  assert.ok(!aiActiveNoCode.includes('"26297"'), "Must not dump raw attr override IDs");
+  assert.ok(aiActiveNoCode.includes("★ [HABILIDAD PRINCIPAL]"), "Expected main skill badge");
+  assert.ok(aiActiveNoCode.includes("[Grado II]"), "Expected Roman support tier badge");
+  assert.ok(aiActiveNoCode.includes("[CORRUPTO]"), "Expected corrupted flag on item");
+  assert.ok(aiActiveNoCode.includes("140") && aiActiveNoCode.includes("22–42"), "Expected real prefix values");
+  assert.ok(aiActiveNoCode.includes("Runa de Hierro") || aiActiveNoCode.includes("Iron Rune"), "Expected socketed runes");
+  assert.ok(aiActiveNoCode.includes("Prioridades:") && aiActiveNoCode.includes("Daño Físico Plano"), "Expected priorities sub-line");
+  assert.ok(aiActiveNoCode.includes("Joya #1") && aiActiveNoCode.includes("Nodo 32701"), "Expected jewel details");
+  assert.ok(!aiActiveNoCode.includes("## Etapa 1: Acto 1–2"), "scope='active' must omit inactive stage 0");
+  assert.ok(!aiActiveNoCode.includes("## Código Importable (v2)"), "includeCode=false must omit Base64URL block");
+  assert.ok(!aiActiveNoCode.includes("## Especificación Técnica Código v:2"), "includeV2Spec=false must omit v2 spec block");
+
+  // Also test granted skill + validation warnings + scope='all' + includeCode=true + includeV2Spec=true
+  const aiAllWithCode = api.exportAiReadableBuild(duelistCalcBuild, { langMode: "dual", scope: "all", includeCode: true, includeV2Spec: true });
+  assert.ok(aiAllWithCode.includes("conduit_of_the_stormy_seas"), "Expected granted skill resolved in AI export");
+  assert.ok(aiAllWithCode.includes("Variante: Otorga \"Conduit of the Stormy Seas\""), "Expected ascendancy variant info");
+  assert.ok(aiAllWithCode.includes("🔴 "), "Expected active validation warnings in AI export");
+  assert.ok(aiAllWithCode.includes("## Código Importable (v2)"), "includeCode=true must include Base64URL block");
+  assert.ok(aiAllWithCode.includes("## Especificación Técnica Código v:2"), "includeV2Spec=true must include v2 spec block");
+
+  const aiAllStages = api.exportAiReadableBuild(aiBuild, { langMode: "dual", scope: "all", includeCode: false });
+  assert.ok(aiAllStages.includes("## Etapa 1: Acto 1–2") && aiAllStages.includes("## Etapa 2: Endgame"), "scope='all' must include all stages");
 
   console.log("ALL TESTS PASSED SUCCESSFULLY!");
 }

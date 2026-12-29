@@ -2311,6 +2311,29 @@ html, body {
   color: #ffd7a1;
 }
 
+.branch-pill.branch-warcry {
+  background: rgba(84, 34, 24, 0.88);
+  border-color: rgba(240, 118, 78, 0.55);
+  color: #ffc6b0;
+}
+
+.branch-pill.branch-granted {
+  background: rgba(58, 46, 18, 0.9);
+  border-color: rgba(242, 210, 139, 0.6);
+  color: #ffeaad;
+}
+
+.ai-export-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  background: rgba(16, 19, 28, 0.85);
+  border: 1px solid var(--border-dim);
+  border-radius: 6px;
+}
+
 .branch-pill.branch-sup-str {
   background: rgba(78, 26, 26, 0.78);
   border-color: rgba(232, 85, 85, 0.5);
