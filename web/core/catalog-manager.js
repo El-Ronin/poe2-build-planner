@@ -157,9 +157,12 @@
   }
 
   function normalizeSkillEntry(raw) {
+    const unverified =
+      Boolean(raw && raw.unverifiedMeta === true) ||
+      Boolean(raw && raw.source === "ggg-trade2" && !raw.attrWeights && !raw.attackData && !raw.spellData);
     const color = raw.color === "red" || raw.color === "blue" ? raw.color : "green";
     const gemColors = Array.isArray(raw.gemColors) && raw.gemColors.length > 0 ? raw.gemColors : [color];
-    return Object.assign(
+    const normalized = Object.assign(
       {
         kind: raw.spiritCost ? "spirit" : "active",
         color,
@@ -172,7 +175,7 @@
         weaponReq: [],
         spiritCost: 0,
         baseReqLevel: 1,
-        attrWeights: { str: 0, dex: 0.5, int: 0.5 },
+        attrWeights: unverified ? { str: 0, dex: 0, int: 0 } : { str: 0, dex: 0.5, int: 0.5 },
         buffEffects: [],
         qualityStat: { textEs: "", textEn: "" },
       },
@@ -180,15 +183,21 @@
       {
         color,
         gemColors,
+        baseReqLevel: Number(raw.baseReqLevel) || 1,
         damageTypes: Array.isArray(raw.damageTypes) ? raw.damageTypes : [],
         tags: Array.isArray(raw.tags) ? raw.tags : [],
         weaponReq: Array.isArray(raw.weaponReq) ? raw.weaponReq : [],
         buffEffects: Array.isArray(raw.buffEffects) ? raw.buffEffects : [],
       }
     );
+    if (unverified) normalized.unverifiedMeta = true;
+    return normalized;
   }
 
   function normalizeSupportEntry(raw) {
+    const unverified =
+      Boolean(raw && raw.unverifiedMeta === true) ||
+      Boolean(raw && raw.source === "ggg-trade2" && !raw.attrAdded && (!Array.isArray(raw.modifiers) || raw.modifiers.length === 0));
     const color = raw.color === "red" || raw.color === "blue" ? raw.color : "green";
     const gemColors = Array.isArray(raw.gemColors) && raw.gemColors.length > 0 ? raw.gemColors : [color];
     const attrMap = {
@@ -202,7 +211,7 @@
       blue: { id: "sup_int", es: "Inteligencia", en: "Intelligence" },
     };
     const br = branchMap[color];
-    return Object.assign(
+    const normalized = Object.assign(
       {
         familyId: raw.familyId || raw.id,
         tier: 1,
@@ -212,7 +221,7 @@
         branchEs: raw.branchEs || br.es,
         branchEn: raw.branchEn || br.en,
         damageTypes: Array.isArray(raw.damageTypes) ? raw.damageTypes : [],
-        attrAdded: attrMap[color],
+        attrAdded: unverified ? { str: 0, dex: 0, int: 0 } : attrMap[color],
         spiritMultiplier: 1.0,
         flatSpiritCost: 0,
         baseReqLevel: 1,
@@ -233,6 +242,8 @@
         modifiers: Array.isArray(raw.modifiers) ? raw.modifiers : [],
       }
     );
+    if (unverified) normalized.unverifiedMeta = true;
+    return normalized;
   }
 
   function normalizeBaseEntry(raw) {
@@ -280,6 +291,7 @@
       this.patchCache = patchCache || null;
       const overlay = (patchCache && patchCache.catalogOverlay) || {};
       const deltas = overlay.deltas || {};
+      const hasValidGemOverlay = Number(overlay.overlaySchemaVersion || 0) >= 2;
 
       const mergeUnique = (baseList, extraList, normalizer, filterUncut = false) => {
         const byId = new Map();
@@ -293,11 +305,21 @@
           if (!rawEx || !rawEx.id) continue;
           if (filterUncut && isUncutPlaceholder(rawEx)) continue;
           const normKey = rawEx.nameEn ? i18n.normalizeSearch(rawEx.nameEn) : "";
-          const existingId = byId.has(rawEx.id) ? rawEx.id : normKey ? byNormEn.get(normKey) : null;
+          const strippedKey =
+            filterUncut && normKey ? normKey.replace(/\s+support$/, "").trim() : "";
+          const existingId = byId.has(rawEx.id)
+            ? rawEx.id
+            : normKey && byNormEn.has(normKey)
+            ? byNormEn.get(normKey)
+            : strippedKey && byNormEn.has(strippedKey)
+            ? byNormEn.get(strippedKey)
+            : null;
           if (existingId && byId.has(existingId)) {
             const existing = byId.get(existingId);
-            if (rawEx.nameEs && !existing.nameEs) existing.nameEs = rawEx.nameEs;
-            if (rawEx.nameEn && !existing.nameEn) existing.nameEn = rawEx.nameEn;
+            if (!existing.nameEs && rawEx.nameEs && rawEx.nameEs !== rawEx.nameEn) {
+              existing.nameEs = rawEx.nameEs;
+            }
+            if (!existing.nameEn && rawEx.nameEn) existing.nameEn = rawEx.nameEn;
           } else {
             const norm = normalizer(Object.assign({}, rawEx));
             byId.set(norm.id, norm);
@@ -307,8 +329,8 @@
         return Array.from(byId.values());
       };
 
-      this.skillGems = mergeUnique(this.seed.skillGems, overlay.extraSkills, normalizeSkillEntry, true);
-      this.supportGems = mergeUnique(this.seed.supportGems, overlay.extraSupports, normalizeSupportEntry, true);
+      this.skillGems = mergeUnique(this.seed.skillGems, hasValidGemOverlay ? overlay.extraSkills : [], normalizeSkillEntry, true);
+      this.supportGems = mergeUnique(this.seed.supportGems, hasValidGemOverlay ? overlay.extraSupports : [], normalizeSupportEntry, true);
       this.baseItems = mergeUnique(this.seed.baseItems, overlay.extraBases, normalizeBaseEntry, false);
       const baseByNormEn = new Map();
       for (const b of this.baseItems) {

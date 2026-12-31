@@ -25,6 +25,7 @@ const { DesktopStorage } = require(path.join(rootDir, "desktop", "storage.js"));
 const { assertAllowedGggUrl } = require(path.join(rootDir, "desktop", "updater", "ggg-client.js"));
 const { assertAllowedRepoUrl, compareSemver } = require(path.join(rootDir, "desktop", "updater", "app-updater.js"));
 const { parsePatchNotesHtml, detectBuildImpact } = require(path.join(rootDir, "desktop", "updater", "patch-parser.js"));
+const { pairTradeItemsEnEs } = require(path.join(rootDir, "desktop", "updater", "sync-service.js"));
 
 function run() {
   const catalog = new CatalogManager(seedCatalog, null);
@@ -638,6 +639,221 @@ function run() {
 
   const aiAllStages = api.exportAiReadableBuild(aiBuild, { langMode: "dual", scope: "all", includeCode: false });
   assert.ok(aiAllStages.includes("## Etapa 1: Acto 1–2") && aiAllStages.includes("## Etapa 2: Endgame"), "scope='all' must include all stages");
+
+  // 16. Trade2 EN/ES alignment guard, legacy overlay purge, unverifiedMeta attrs & compact v2 codec
+  console.log("16. Testing Trade2 pairing alignment, overlaySchemaVersion >= 2, unverifiedMeta attrs & compact v2 codec...");
+
+  // 16a. pairTradeItemsEnEs: mismatched length MUST NOT cross ES names onto wrong EN IDs
+  const misalignedLenPaired = pairTradeItemsEnEs(
+    {
+      result: [
+        {
+          id: "gem",
+          entries: [
+            { type: "Uncut Spirit Gem" },
+            { type: "Uncut Skill Gem" },
+            { type: "Precision I", name: "Precision I" },
+            { type: "Uncut Support Gem" },
+            { type: "Unleash", name: "Unleash" },
+            { type: "Life Leech III", name: "Life Leech III" },
+          ],
+        },
+      ],
+    },
+    {
+      result: [
+        {
+          id: "gem",
+          entries: [
+            { type: "Gema de espíritu sin tallar" },
+            { type: "Gema de habilidad sin tallar" },
+            { type: "Gema de asistencia sin tallar" },
+            { type: "Armamento elemental I", name: "Armamento elemental I" },
+            { type: "Vampirismo", name: "Vampirismo" },
+          ],
+        },
+      ],
+    }
+  );
+  assert.strictEqual(misalignedLenPaired.overlaySchemaVersion, 2);
+  const precisionEntry = misalignedLenPaired.extraSupports.find((g) => g.id === "ggg_gem_precision_i");
+  const unleashEntry = misalignedLenPaired.extraSupports.find((g) => g.id === "ggg_gem_unleash");
+  const leechEntry = misalignedLenPaired.extraSupports.find((g) => g.id === "ggg_gem_life_leech_iii");
+  assert.ok(precisionEntry && unleashEntry && leechEntry, "Expected unaligned gem entries preserved by EN ID");
+  assert.strictEqual(precisionEntry.nameEs, "Precision I", "Misaligned length must keep nameEs === nameEn for Precision I");
+  assert.strictEqual(unleashEntry.nameEs, "Unleash", "Misaligned length must keep nameEs === nameEn for Unleash");
+  assert.strictEqual(leechEntry.nameEs, "Life Leech III", "Misaligned length must keep nameEs === nameEn for Life Leech III");
+  assert.strictEqual(precisionEntry.unverifiedMeta, true);
+  assert.strictEqual(precisionEntry.color, undefined, "Trade2 entry must not invent hardcoded color: 'green'");
+
+  // 16b. pairTradeItemsEnEs: same length but shifted uncut marker index MUST NOT cross ES names
+  const misalignedMarkerPaired = pairTradeItemsEnEs(
+    {
+      result: [
+        {
+          id: "gem",
+          entries: [
+            { type: "Uncut Spirit Gem" },
+            { type: "Phantom Aura", name: "Phantom Aura" },
+            { type: "Uncut Skill Gem" },
+            { type: "Uncut Support Gem" },
+            { type: "Tempest Echo", name: "Tempest Echo" },
+          ],
+        },
+      ],
+    },
+    {
+      result: [
+        {
+          id: "gem",
+          entries: [
+            { type: "Gema de espíritu sin tallar" },
+            { type: "Gema de habilidad sin tallar" },
+            { type: "Aura Fantasmal", name: "Aura Fantasmal" },
+            { type: "Gema de asistencia sin tallar" },
+            { type: "Eco de Tempestad", name: "Eco de Tempestad" },
+          ],
+        },
+      ],
+    }
+  );
+  const shiftedAura = misalignedMarkerPaired.extraSkills.find((g) => g.id === "ggg_gem_phantom_aura");
+  const shiftedEcho = misalignedMarkerPaired.extraSupports.find((g) => g.id === "ggg_gem_tempest_echo");
+  assert.ok(shiftedAura && shiftedEcho);
+  assert.strictEqual(shiftedAura.nameEs, "Phantom Aura", "Shifted uncut marker must prevent cross-index ES naming");
+  assert.strictEqual(shiftedEcho.nameEs, "Tempest Echo", "Shifted uncut marker must prevent cross-index ES naming");
+  assert.strictEqual(shiftedAura.unverifiedMeta, true);
+  assert.strictEqual(shiftedAura.color, undefined);
+
+  // 16c. pairTradeItemsEnEs: aligned group pairs EN/ES accurately
+  const alignedPaired = pairTradeItemsEnEs(
+    {
+      result: [
+        {
+          id: "gem",
+          entries: [
+            { type: "Phantom Spirit", name: "Phantom Spirit" },
+            { type: "Uncut Spirit Gem" },
+            { type: "Storm Lash", name: "Storm Lash" },
+            { type: "Uncut Skill Gem" },
+            { type: "Arcane Echo", name: "Arcane Echo" },
+            { type: "Uncut Support Gem" },
+          ],
+        },
+      ],
+    },
+    {
+      result: [
+        {
+          id: "gem",
+          entries: [
+            { type: "Espíritu Fantasmal", name: "Espíritu Fantasmal" },
+            { type: "Gema de espíritu sin tallar" },
+            { type: "Latigazo de Tormenta", name: "Latigazo de Tormenta" },
+            { type: "Gema de habilidad sin tallar" },
+            { type: "Eco Arcano", name: "Eco Arcano" },
+            { type: "Gema de asistencia sin tallar" },
+          ],
+        },
+      ],
+    }
+  );
+  const alignedSpirit = alignedPaired.extraSkills.find((g) => g.id === "ggg_gem_phantom_spirit");
+  const alignedSkill = alignedPaired.extraSkills.find((g) => g.id === "ggg_gem_storm_lash");
+  const alignedSup = alignedPaired.extraSupports.find((g) => g.id === "ggg_gem_arcane_echo");
+  assert.strictEqual(alignedSpirit.kind, "spirit");
+  assert.strictEqual(alignedSpirit.nameEs, "Espíritu Fantasmal");
+  assert.strictEqual(alignedSkill.kind, "active");
+  assert.strictEqual(alignedSkill.nameEs, "Latigazo de Tormenta");
+  assert.strictEqual(alignedSup.nameEs, "Eco Arcano");
+  assert.strictEqual(alignedSkill.unverifiedMeta, true);
+  assert.strictEqual(alignedSup.unverifiedMeta, true);
+
+  // 16d. CatalogManager: legacy overlay without overlaySchemaVersion >= 2 ignores corrupt gems
+  for (const oldSchema of [undefined, 1]) {
+    const legacyOverlay = {
+      extraSkills: [
+        { id: "ggg_gem_corrupt_skill", nameEn: "Corrupt Skill", nameEs: "Gema Corrupta", source: "ggg-trade2" },
+      ],
+      extraSupports: [
+        { id: "ggg_gem_corrupt_sup", nameEn: "Corrupt Support", nameEs: "Soporte Corrupto", source: "ggg-trade2" },
+      ],
+    };
+    if (oldSchema !== undefined) legacyOverlay.overlaySchemaVersion = oldSchema;
+    const legacyCat = new CatalogManager(seedCatalog, { catalogOverlay: legacyOverlay });
+    assert.strictEqual(legacyCat.getSkill("ggg_gem_corrupt_skill"), null, `Legacy overlay (v=${oldSchema}) must ignore extraSkills`);
+    assert.strictEqual(legacyCat.getSupport("ggg_gem_corrupt_sup"), null, `Legacy overlay (v=${oldSchema}) must ignore extraSupports`);
+  }
+
+  // 16e. CatalogManager: v2 overlay keeps seed priority and zeroes unverifiedMeta attribute requirements
+  const v2Cat = new CatalogManager(seedCatalog, {
+    catalogOverlay: {
+      overlaySchemaVersion: 2,
+      extraSkills: [
+        { id: "ggg_gem_charged_slash", nameEn: "Charged Slash", nameEs: "NOMBRE CRUZADO", unverifiedMeta: true, source: "ggg-trade2" },
+        { id: "ggg_gem_sand_scour", nameEn: "Sand Scour", nameEs: "NOMBRE CRUZADO", unverifiedMeta: true, source: "ggg-trade2" },
+        { id: "ggg_gem_intimidate", nameEn: "Intimidate", nameEs: "NOMBRE CRUZADO", unverifiedMeta: true, source: "ggg-trade2" },
+        { id: "ggg_gem_unknown_trade2_skill", nameEn: "Unknown Trade2 Skill", nameEs: "Unknown Trade2 Skill", unverifiedMeta: true, source: "ggg-trade2" },
+      ],
+      extraSupports: [
+        { id: "ggg_gem_elemental_armament_i", nameEn: "Elemental Armament I", nameEs: "NOMBRE CRUZADO", unverifiedMeta: true, source: "ggg-trade2" },
+        { id: "ggg_gem_unknown_trade2_sup", nameEn: "Unknown Trade2 Support", nameEs: "Unknown Trade2 Support", unverifiedMeta: true, source: "ggg-trade2" },
+        { id: "ggg_gem_unknown_trade2_sup_2", nameEn: "Unknown Trade2 Support Two", nameEs: "Unknown Trade2 Support Two", unverifiedMeta: true, source: "ggg-trade2" },
+      ],
+    },
+  });
+  assert.strictEqual(v2Cat.getSkill("charged_slash").nameEs, "Tajo Cargado");
+  assert.strictEqual(v2Cat.getSkill("charged_slash").unverifiedMeta, undefined);
+  assert.strictEqual(v2Cat.getSkill("ggg_gem_charged_slash"), null, "Seed charged_slash must deduplicate ggg-trade2 duplicate");
+  assert.strictEqual(v2Cat.getSkill("sand_scour").nameEs, "Azote de Arena");
+  assert.strictEqual(v2Cat.getSkill("intimidate").nameEs, "Intimidar");
+  assert.strictEqual(v2Cat.getSupport("elemental_armament_1").nameEs, "Armamento Elemental I");
+
+  const unvSkill = v2Cat.getSkill("ggg_gem_unknown_trade2_skill");
+  const unvSup1 = v2Cat.getSupport("ggg_gem_unknown_trade2_sup");
+  assert.deepStrictEqual(unvSkill.attrWeights, { str: 0, dex: 0, int: 0 });
+  assert.strictEqual(unvSkill.baseReqLevel, 1);
+  assert.deepStrictEqual(unvSup1.attrAdded, { str: 0, dex: 0, int: 0 });
+
+  const v2Api = new BuildPlannerAPI(treeEngine, v2Cat);
+  const lowAttrBuild = v2Api.createBuild("Low Attr Unverified Meta Test");
+  const last = lowAttrBuild.stages[0];
+  last.l = 80;
+  last.tree = { c: 0, a: null, m: [treeEngine.classStartByIndex.get(0)], s1: [], s2: [], as: [], ac: {}, vc: {}, an: null };
+  v2Api.addSkillGroup(last, {
+    skillId: "ggg_gem_unknown_trade2_skill",
+    lvl: 20,
+    qual: 0,
+    sockets: 5,
+    set: "set1",
+    supports: ["ggg_gem_unknown_trade2_sup", "ggg_gem_unknown_trade2_sup_2"],
+  });
+  const evLowAttr = v2Api.evaluateStage(lowAttrBuild, 0, "set1");
+  assert.strictEqual(evLowAttr.calc.gemEval.supportReqStr, 0, "Unverified supports must not add STR req");
+  assert.strictEqual(evLowAttr.calc.gemEval.supportReqDex, 0, "Unverified supports must not add DEX req");
+  assert.strictEqual(evLowAttr.calc.gemEval.supportReqInt, 0, "Unverified supports must not add INT req");
+  assert.strictEqual(
+    evLowAttr.validation.issues.filter((i) => i.id.startsWith("gem_dex_") || i.id.startsWith("gem_int_") || i.id.startsWith("supports_")).length,
+    0,
+    `Expected 0 false gem/support attribute warnings, got: ${JSON.stringify(evLowAttr.validation.issues)}`
+  );
+
+  // 16f. encodeBuildV2 + decodeAnyBuild compact round-trip omitting empty slots
+  const sparseBuild = api.createBuild("Compact Codec Test");
+  const sparseStage = sparseBuild.stages[0];
+  api.setSlotSpecificItem(sparseStage, "weapon1_main", { rarity: "rare", baseId: "glass_shank" });
+  api.setSlotPriorities(sparseStage, "boots", [{ statId: "move_speed", label: "MS", estVal: 25 }]);
+  const fullNormalized = codec.normalizeBuildV2(sparseBuild);
+  assert.strictEqual(Object.keys(fullNormalized.stages[0].items.slots).length, codec.SLOT_IDS.length);
+  const fullEncodedLen = codec.toBase64Url(JSON.stringify(fullNormalized)).length;
+  const compactEncoded = codec.encodeBuildV2(sparseBuild);
+  assert.strictEqual(Object.keys(sparseBuild.stages[0].items.slots).length, codec.SLOT_IDS.length, "encodeBuildV2 must not mutate input slots");
+  const rawCompactJson = JSON.parse(codec.fromBase64Url(compactEncoded));
+  assert.deepStrictEqual(Object.keys(rawCompactJson.stages[0].items.slots).sort(), ["boots", "weapon1_main"]);
+  assert.ok(compactEncoded.length < fullEncodedLen, `Compact v2 code (${compactEncoded.length}) must be shorter than full (${fullEncodedLen})`);
+  const rehydrated = codec.decodeAnyBuild(compactEncoded);
+  assert.strictEqual(Object.keys(rehydrated.stages[0].items.slots).length, codec.SLOT_IDS.length, "decodeAnyBuild must re-hydrate all 18 slots");
+  assert.deepStrictEqual(rehydrated, fullNormalized, "Compact v2 round-trip must match normalized build exactly");
 
   console.log("ALL TESTS PASSED SUCCESSFULLY!");
 }

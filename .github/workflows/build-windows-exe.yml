@@ -79,6 +79,7 @@ jobs:
             "Compilación automática desde GitHub Actions ($tag).",
             "",
             "### Novedades destacadas",
+            "- **Fix crítico (v2.2.1):** Validación estructural del emparejamiento EN/ES en Trade2 (`overlaySchemaVersion: 2`), descarte automático de overlays antiguos corruptos, eliminación de falsos requisitos de Destreza/Inteligencia (`unverifiedMeta: true`) y compactación de slots vacíos en códigos `v:2`.",
             "- Actualizador automático integrado desde GitHub (comprobación en segundo plano y actualización directa en modo Git o descarga del `.exe`).",
             "- Catálogo ampliado de PoE 2: 92 gemas (incl. Duelista/Espada/Grito y Conduit of the Stormy Seas de Brinerot), 77 asistencias, 308 bases (campaña a endgame Nvl 1–78+), 71 únicos, 12 talismanes, 25 runas/núcleos de alma y 78 afijos.",
             "- Nueva exportación **🤖 Exportar para IA** (lectura completa estructurada sin ruido Base64) en Vista Completa, IA & Código y tarjetas de Mis Builds, con alcance por etapa activa/todas y opción de código `v:2`.",

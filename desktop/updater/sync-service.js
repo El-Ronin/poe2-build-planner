@@ -3,6 +3,57 @@
 const { GGG_ENDPOINTS, fetchOfficial } = require("./ggg-client");
 const { extractPatchThreadsFromForumHtml, parsePatchNotesHtml } = require("./patch-parser");
 
+function normalizePlain(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function getUncutGemMarkerKind(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const candidates = [entry.type, entry.name, entry.text];
+  for (const raw of candidates) {
+    const norm = normalizePlain(raw);
+    if (!norm) continue;
+    if (/^uncut\s+spirit\s+gem\b/.test(norm) || /^gema\s+de\s+espiritu\s+sin\s+tallar\b/.test(norm)) {
+      return "spirit";
+    }
+    if (/^uncut\s+skill\s+gem\b/.test(norm) || /^gema\s+de\s+habilidad\s+sin\s+tallar\b/.test(norm)) {
+      return "skill";
+    }
+    if (/^uncut\s+support\s+gem\b/.test(norm) || /^gema\s+de\s+(?:asistencia|apoyo)\s+sin\s+tallar\b/.test(norm)) {
+      return "support";
+    }
+  }
+  return null;
+}
+
+function isTradeGroupAligned(grpId, entries, esEntries) {
+  if (!Array.isArray(entries) || !Array.isArray(esEntries) || entries.length === 0 || entries.length !== esEntries.length) {
+    return false;
+  }
+  const isGemGroup = grpId === "gem" || grpId === "gems" || grpId.includes("gem");
+  for (let i = 0; i < entries.length; i++) {
+    const enEntry = entries[i];
+    const esEntry = esEntries[i];
+    if (!enEntry || typeof enEntry !== "object" || !esEntry || typeof esEntry !== "object") {
+      return false;
+    }
+    if (Boolean(enEntry.flags && enEntry.flags.unique) !== Boolean(esEntry.flags && esEntry.flags.unique)) {
+      return false;
+    }
+    if ((enEntry.disc || "") !== (esEntry.disc || "")) {
+      return false;
+    }
+    if (isGemGroup && getUncutGemMarkerKind(enEntry) !== getUncutGemMarkerKind(esEntry)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function pairTradeItemsEnEs(enData, esData) {
   const extraSkills = [];
   const extraSupports = [];
@@ -19,23 +70,27 @@ function pairTradeItemsEnEs(enData, esData) {
     const esEntries = Array.isArray(esGrp && esGrp.entries) ? esGrp.entries : [];
     const entries = Array.isArray(grp.entries) ? grp.entries : [];
     const grpId = String(grp.id || "").toLowerCase();
+    const isGemGroup = grpId === "gem" || grpId === "gems" || grpId.includes("gem");
+    const isAligned = isTradeGroupAligned(grpId, entries, esEntries);
 
-    const uncutSkillIdx =
-      grpId === "gem"
-        ? entries.findIndex((x) => String(x.type || x.name || "") === "Uncut Skill Gem")
-        : -1;
-    const uncutSupportIdx =
-      grpId === "gem"
-        ? entries.findIndex((x) => String(x.type || x.name || "") === "Uncut Support Gem")
-        : -1;
+    const uncutSpiritIdx = isGemGroup
+      ? entries.findIndex((x) => getUncutGemMarkerKind(x) === "spirit")
+      : -1;
+    const uncutSkillIdx = isGemGroup
+      ? entries.findIndex((x) => getUncutGemMarkerKind(x) === "skill")
+      : -1;
+    const uncutSupportIdx = isGemGroup
+      ? entries.findIndex((x) => getUncutGemMarkerKind(x) === "support")
+      : -1;
 
     for (let i = 0; i < entries.length; i++) {
       const enEntry = entries[i];
-      const esEntry = esEntries[i] || enEntry;
+      if (!enEntry || typeof enEntry !== "object") continue;
+      const esEntry = isAligned ? esEntries[i] : null;
       const nameEn = enEntry.name || enEntry.type || enEntry.text || "";
-      const nameEs = esEntry.name || esEntry.type || esEntry.text || nameEn;
+      const nameEs = esEntry ? esEntry.name || esEntry.type || esEntry.text || nameEn : nameEn;
       if (!nameEn) continue;
-      if (/^Uncut\s+(Spirit|Skill|Support)\s+Gem/i.test(nameEn)) continue;
+      if (getUncutGemMarkerKind(enEntry)) continue;
 
       const isUnique = Boolean(enEntry.flags && enEntry.flags.unique);
       const id = `ggg_${grpId}_${nameEn.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
@@ -46,11 +101,11 @@ function pairTradeItemsEnEs(enData, esData) {
           nameEn,
           nameEs,
           baseTypeEn: enEntry.type || "",
-          baseTypeEs: esEntry.type || enEntry.type || "",
+          baseTypeEs: esEntry ? esEntry.type || enEntry.type || "" : enEntry.type || "",
           category: grpId,
           source: "ggg-trade2",
         });
-      } else if (grpId.includes("gem") || grpId === "gems") {
+      } else if (isGemGroup) {
         const isSup =
           (uncutSkillIdx >= 0 && i > uncutSkillIdx) ||
           (uncutSupportIdx >= 0 && i > uncutSupportIdx) ||
@@ -62,16 +117,20 @@ function pairTradeItemsEnEs(enData, esData) {
             familyId: id,
             nameEn,
             nameEs,
-            color: "green",
+            unverifiedMeta: true,
             source: "ggg-trade2",
           });
         } else {
+          const isSpirit =
+            uncutSpiritIdx > 0
+              ? i < uncutSpiritIdx
+              : uncutSkillIdx >= 0 && i < uncutSkillIdx && i < 151;
           extraSkills.push({
             id,
             nameEn,
             nameEs,
-            kind: uncutSkillIdx >= 0 && i < uncutSkillIdx && i < 151 ? "spirit" : "active",
-            color: "green",
+            kind: isSpirit ? "spirit" : "active",
+            unverifiedMeta: true,
             source: "ggg-trade2",
           });
         }
@@ -88,6 +147,7 @@ function pairTradeItemsEnEs(enData, esData) {
   }
 
   return {
+    overlaySchemaVersion: 2,
     itemsEn: enResult.reduce((acc, g) => acc + (g.entries ? g.entries.length : 0), 0),
     itemsEs: esResult.reduce((acc, g) => acc + (g.entries ? g.entries.length : 0), 0),
     extraSkills,
@@ -138,6 +198,14 @@ class SyncService {
       lastCheckedAt: new Date().toISOString(),
     });
     const overlay = Object.assign({}, prevCache.catalogOverlay || {});
+    if (Number(overlay.overlaySchemaVersion || 0) < 2) {
+      overlay.extraSkills = [];
+      overlay.extraSupports = [];
+      overlay.extraBases = [];
+      overlay.extraUniques = [];
+      overlay.itemsEn = 0;
+      overlay.itemsEs = 0;
+    }
     let anySuccess = false;
     let treeDataUpdated = null;
 
@@ -261,6 +329,7 @@ class SyncService {
       logs[logs.length - 1].detail = forumRes.error;
     }
 
+    overlay.overlaySchemaVersion = 2;
     nextCache.catalogOverlay = overlay;
     nextCache.lastSyncLogs = logs;
     this.storage.savePatchCache(nextCache);

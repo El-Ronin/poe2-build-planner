@@ -206,14 +206,14 @@
         if (active && supDef) {
           enabledSupports.push(supDef);
           if (supDef.color === "red") {
-            redSupports++;
-            supportAddedStr += (supDef.attrAdded && supDef.attrAdded.str) || 5;
+            if (!supDef.unverifiedMeta) redSupports++;
+            supportAddedStr += supDef.attrAdded && typeof supDef.attrAdded.str === "number" ? supDef.attrAdded.str : 5;
           } else if (supDef.color === "green") {
-            greenSupports++;
-            supportAddedDex += (supDef.attrAdded && supDef.attrAdded.dex) || 5;
+            if (!supDef.unverifiedMeta) greenSupports++;
+            supportAddedDex += supDef.attrAdded && typeof supDef.attrAdded.dex === "number" ? supDef.attrAdded.dex : 5;
           } else if (supDef.color === "blue") {
-            blueSupports++;
-            supportAddedInt += (supDef.attrAdded && supDef.attrAdded.int) || 5;
+            if (!supDef.unverifiedMeta) blueSupports++;
+            supportAddedInt += supDef.attrAdded && typeof supDef.attrAdded.int === "number" ? supDef.attrAdded.int : 5;
           }
           if (spiritCost > 0) {
             spiritMult *= Number(supDef.spiritMultiplier) || 1.0;

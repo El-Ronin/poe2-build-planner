@@ -272,8 +272,35 @@
     };
   }
 
+  function isSlotEmpty(slot) {
+    if (!slot || typeof slot !== "object") return true;
+    const specific = slot.specific || {};
+    const prefixes = Array.isArray(specific.prefixes) ? specific.prefixes : [];
+    const suffixes = Array.isArray(specific.suffixes) ? specific.suffixes : [];
+    const implicits = Array.isArray(specific.implicits) ? specific.implicits : [];
+    const runes = Array.isArray(specific.runes) ? specific.runes : [];
+    const priorities = Array.isArray(slot.priorities) ? slot.priorities : [];
+    return (
+      !specific.baseId &&
+      !specific.uniqueId &&
+      prefixes.length === 0 &&
+      suffixes.length === 0 &&
+      implicits.length === 0 &&
+      runes.length === 0 &&
+      priorities.length === 0
+    );
+  }
+
   function encodeBuildV2(buildObj) {
     const clean = normalizeBuildV2(buildObj);
+    for (const st of clean.stages) {
+      const compactSlots = {};
+      const srcSlots = (st.items && st.items.slots) || {};
+      for (const sid of SLOT_IDS) {
+        if (!isSlotEmpty(srcSlots[sid])) compactSlots[sid] = srcSlots[sid];
+      }
+      st.items.slots = compactSlots;
+    }
     return toBase64Url(JSON.stringify(clean));
   }
 
